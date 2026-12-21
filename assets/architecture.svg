@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" role="img" aria-label="phase-kit architecture diagram">
+  <defs>
+    <marker id="arrowSlate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#64748B"/>
+    </marker>
+    <marker id="arrowCyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#38BDF8"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#10B981"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas Background -->
+  <rect x="2" y="2" width="1196" height="496" rx="20" fill="#0B1120" stroke="#334155" stroke-width="2"/>
+
+  <!-- Header -->
+  <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <text x="44" y="44" fill="#F8FAFC" font-size="20" font-weight="800">phase-kit Compilation &amp; Verification Architecture</text>
+    <text x="44" y="68" fill="#94A3B8" font-size="13.5">Declarative project inheritance via Packs &amp; Slots, decoupled from pluggable execution backends</text>
+  </g>
+
+  <!-- COLUMN 1: DECLARATIVE INPUTS -->
+  <g transform="translate(40, 96)" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <rect x="0" y="0" width="296" height="276" rx="14" fill="#111827" stroke="#334155" stroke-width="1.5"/>
+    <text x="20" y="28" fill="#94A3B8" font-size="11.5" font-weight="700" letter-spacing="0.8">1. DECLARATIVE INPUTS</text>
+
+    <!-- Box 1A -->
+    <rect x="18" y="44" width="260" height="64" rx="10" fill="#172033" stroke="#475569" stroke-width="1.2"/>
+    <text x="32" y="68" fill="#E2E8F0" font-size="14" font-weight="700">Phase Policy Pack</text>
+    <text x="32" y="89" fill="#94A3B8" font-size="12">1.5x/2x limits · +24h cap · 5 triggers</text>
+
+    <!-- Box 1B -->
+    <rect x="18" y="120" width="260" height="72" rx="10" fill="#172033" stroke="#38BDF8" stroke-width="1.4"/>
+    <text x="32" y="144" fill="#F0F9FF" font-size="14" font-weight="700">Project Pack (Inheritance)</text>
+    <text x="32" y="164" fill="#93C5FD" font-size="12">repos[work/ro/forbid] · write_scope</text>
+    <text x="32" y="181" fill="#94A3B8" font-size="11.5">lessons overlay · skill_slots.yaml</text>
+
+    <!-- Box 1C -->
+    <rect x="18" y="204" width="260" height="56" rx="10" fill="#172033" stroke="#475569" stroke-width="1.2"/>
+    <text x="32" y="227" fill="#E2E8F0" font-size="14" font-weight="700">Plan &amp; Round Spec (YAML)</text>
+    <text x="32" y="246" fill="#94A3B8" font-size="12">Approved T0 · units[] · accept[] · gates[]</text>
+  </g>
+
+  <!-- Arrows Col 1 -> Col 2 -->
+  <line x1="336" y1="172" x2="398" y2="172" stroke="#64748B" stroke-width="2" marker-end="url(#arrowSlate)"/>
+  <line x1="336" y1="252" x2="398" y2="252" stroke="#38BDF8" stroke-width="2" marker-end="url(#arrowCyan)"/>
+
+  <!-- COLUMN 2: EXECUTOR-NEUTRAL CORE -->
+  <g transform="translate(404, 96)" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <rect x="0" y="0" width="356" height="276" rx="14" fill="#0F1D35" stroke="#38BDF8" stroke-width="1.8"/>
+    <text x="20" y="28" fill="#38BDF8" font-size="11.5" font-weight="700" letter-spacing="0.8">2. PHASE-KIT CORE COMPILER</text>
+
+    <!-- Skill Builder -->
+    <rect x="20" y="44" width="316" height="62" rx="10" fill="#152644" stroke="#6366F1" stroke-width="1.4"/>
+    <text x="36" y="68" fill="#E0E7FF" font-size="14" font-weight="700">skill_builder (Build-Time Slots)</text>
+    <text x="36" y="88" fill="#A5B4FC" font-size="12">Pinned parent + slots -&gt; Single SKILL.md (SHA-256)</text>
+
+    <!-- Round Compiler -->
+    <rect x="20" y="120" width="316" height="82" rx="10" fill="#152644" stroke="#38BDF8" stroke-width="1.5"/>
+    <text x="36" y="145" fill="#F0F9FF" font-size="14.5" font-weight="700">compiler -&gt; CompiledRoundIR</text>
+    <text x="36" y="166" fill="#BAE6FD" font-size="12">Ownership &amp; longest-prefix write_scope check</text>
+    <text x="36" y="185" fill="#94A3B8" font-size="11.5">Goldfish pre-review prompt + ReceiptContract</text>
+
+    <!-- Plan & Limits -->
+    <rect x="20" y="214" width="316" height="46" rx="10" fill="#152644" stroke="#475569" stroke-width="1.2"/>
+    <text x="36" y="242" fill="#E2E8F0" font-size="13" font-weight="600">plan · limits · status · render (Deterministic CLI)</text>
+  </g>
+
+  <!-- Arrow Col 2 -> Col 3 -->
+  <line x1="760" y1="234" x2="824" y2="234" stroke="#38BDF8" stroke-width="2.2" marker-end="url(#arrowCyan)"/>
+
+  <!-- COLUMN 3: PLUGGABLE EXECUTOR ADAPTERS -->
+  <g transform="translate(830, 96)" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <rect x="0" y="0" width="330" height="276" rx="14" fill="#111827" stroke="#334155" stroke-width="1.5"/>
+    <text x="20" y="28" fill="#94A3B8" font-size="11.5" font-weight="700" letter-spacing="0.8">3. EXECUTOR ADAPTERS</text>
+
+    <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5">
+      <rect x="18" y="42" width="294" height="38" rx="8" fill="#172033" stroke="#38BDF8" stroke-width="1.2"/>
+      <text x="32" y="66" fill="#E0F2FE" font-weight="700">managed-worker</text>
+      <text x="168" y="66" fill="#94A3B8" font-size="11">async callback</text>
+
+      <rect x="18" y="88" width="294" height="38" rx="8" fill="#172033" stroke="#475569" stroke-width="1.2"/>
+      <text x="32" y="112" fill="#E2E8F0" font-weight="700">standing-worker</text>
+      <text x="168" y="112" fill="#94A3B8" font-size="11">sidecar manifest</text>
+
+      <rect x="18" y="134" width="294" height="38" rx="8" fill="#172033" stroke="#475569" stroke-width="1.2"/>
+      <text x="32" y="158" fill="#E2E8F0" font-weight="700">workflow-js</text>
+      <text x="168" y="158" fill="#94A3B8" font-size="11">node --check AST</text>
+
+      <rect x="18" y="180" width="294" height="38" rx="8" fill="#172033" stroke="#34D399" stroke-width="1.2"/>
+      <text x="32" y="204" fill="#D1FAE5" font-weight="700">local-bench</text>
+      <text x="168" y="204" fill="#6EE7B7" font-size="11">fault-injection</text>
+
+      <rect x="18" y="226" width="294" height="38" rx="8" fill="#172033" stroke="#818CF8" stroke-width="1.2"/>
+      <text x="32" y="250" fill="#E0E7FF" font-weight="700">harness-bundle</text>
+      <text x="168" y="250" fill="#A5B4FC" font-size="11">replay parity</text>
+    </g>
+  </g>
+
+  <!-- BOTTOM BAR: 6-POINT EMPIRICAL AUDIT -->
+  <g transform="translate(40, 398)" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <rect x="0" y="0" width="1120" height="74" rx="14" fill="#0A221E" stroke="#10B981" stroke-width="1.6"/>
+    <text x="24" y="28" fill="#34D399" font-size="12" font-weight="800" letter-spacing="0.8">4. POST-UNIT 6-POINT EMPIRICAL WORKTREE AUDIT (phase_kit.guards)</text>
+    <text x="24" y="53" fill="#D1FAE5" font-size="13" font-weight="500">
+      [1] External Receipt Contract   ·   [2] Read-Only Repo Immutability   ·   [3] Zero repo_dirty   ·   [4] Longest-Prefix write_scope   ·   [5] Public Repo Leak Scan   ·   [6] Git Commit SHA Proof
+    </text>
+  </g>
+
+  <!-- Feedback Arrow Col 3 -> Bottom Audit -> Col 2 -->
+  <line x1="995" y1="372" x2="995" y2="394" stroke="#10B981" stroke-width="2" marker-end="url(#arrowGreen)"/>
+  <line x1="582" y1="398" x2="582" y2="376" stroke="#10B981" stroke-width="2" marker-end="url(#arrowGreen)"/>
+</svg>

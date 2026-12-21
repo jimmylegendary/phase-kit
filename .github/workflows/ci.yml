@@ -1,0 +1,40 @@
+name: Validation Gate
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Zero-Skip Pytest & 8-Scenario Fault Bench
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Create virtualenv & install dependencies
+        run: |
+          python3.12 -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -e ".[dev]"
+
+      - name: Run strict check.sh gate (0 failures, 0 skips, 0 xfails)
+        run: ./scripts/check.sh
+
+      - name: Run 8-scenario multi-session fault-injection benchmark
+        run: .venv/bin/python -m phase_kit.bench
