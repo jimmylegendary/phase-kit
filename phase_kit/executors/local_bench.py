@@ -1,11 +1,11 @@
-"""로컬 샌드박스·자체 벤치 실행자 어댑터 (실제 에이전트 런타임이나 라이브 프로젝트 접촉 없이 고장 주입 및 라운드 실행 검증).
+"""Isolated local sandbox and fault-injection benchmark executor adapter (runs full round verification without live agent runtimes).
 
-단위마다:
-1. 실행 전 저장소 스냅숏 채취 (guards.take_repo_snapshots)
-2. 주입된 worker_fn 실행 -> 영수증 기록
-3. 선택적 금붕어 재검증(reverify_fn) 판정 -> 차단 잔존 시 policy.goldfish.stop_on_reverify_blocking에 따라 즉시 중단
-4. 6대 실증 감사(guards.audit_unit_execution) 수행 -> 위반 시 즉시 차단 기록 및 중단
-5. 모든 단위 통과 시 라운드 끝 gate_fn 실행
+Per unit:
+1. Snapshot repository git states prior to execution (guards.take_repo_snapshots)
+2. Invoke injected worker callback -> write external JSON receipt
+3. Evaluate optional goldfish reverify callback -> halt immediately on remaining blockers per policy.goldfish.stop_on_reverify_blocking
+4. Run 6-point empirical git audit (guards.audit_unit_execution) -> halt downstream pipeline on any violation
+5. Execute end-of-round gates once all units pass
 """
 from __future__ import annotations
 
@@ -80,7 +80,7 @@ class LocalBenchAdapter(ExecutorAdapter):
             before_snaps = guards.take_repo_snapshots(ir.profile)
             cb = worker_callbacks.get(uid)
             if cb is None:
-                res.stopped_reason = f"단위 {uid} 워커 콜백이 등록되지 않았습니다"
+                res.stopped_reason = f"No worker callback registered for unit {uid}"
                 break
             cb(dplan)
 
@@ -108,8 +108,8 @@ class LocalBenchAdapter(ExecutorAdapter):
                     req_map=[],
                     commands=[],
                     evidence=None,
-                    blockers=["영수증 누락/파손"],
-                    summary="영수증 검증 실패",
+                    blockers=["Receipt missing or corrupted"],
+                    summary="Receipt validation failed",
                     adapter=self.name,
                 )
             )
@@ -119,17 +119,17 @@ class LocalBenchAdapter(ExecutorAdapter):
 
             if not audit.passed:
                 codes = ", ".join(v.code for v in audit.violations)
-                res.stopped_reason = f"단위 {uid} 실증 감사 위반({codes}) — 다음 단계 시작 차단"
+                res.stopped_reason = f"Unit {uid} empirical audit violation ({codes}) — downstream pipeline halted"
                 break
 
             if reverify_callback is not None:
                 remaining_blocks = reverify_callback(uid)
                 if remaining_blocks > 0 and ir.policy.goldfish.stop_on_reverify_blocking:
-                    res.stopped_reason = f"단위 {uid} 재검증 차단 {remaining_blocks}건 잔존 — 정책에 따라 정지"
+                    res.stopped_reason = f"Unit {uid} reverify blocker(s) remaining ({remaining_blocks}) — halted per policy"
                     break
 
             if norm.verdict == "blocked" and unit.get("stop_on_blocked", False):
-                res.stopped_reason = f"단위 {uid} verdict=blocked(stop_on_blocked=True) — 정지"
+                res.stopped_reason = f"Unit {uid} verdict=blocked (stop_on_blocked=True) — halted"
                 break
 
         if res.stopped_reason is None:
@@ -139,7 +139,7 @@ class LocalBenchAdapter(ExecutorAdapter):
                 gverdict = gate_callback(gname) if gate_callback is not None else "pass"
                 res.gate_verdicts[gname] = gverdict
                 if gate.get("stop_on_fail") and gverdict != "pass":
-                    res.stopped_reason = f"gate {gname} 실패({gverdict}) — 정지"
+                    res.stopped_reason = f"Gate {gname} failed ({gverdict}) — halted"
                     break
 
         return res

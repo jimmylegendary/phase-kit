@@ -1,4 +1,4 @@
-"""Workflow 결과 JSON 요약 도구."""
+"""Workflow and round result JSON summarizer CLI."""
 from __future__ import annotations
 
 import argparse
@@ -17,7 +17,7 @@ _COMMIT = re.compile(r"^\s*([0-9a-fA-F]{7,40})\b")
 
 
 class InputError(Exception):
-    """입력 오류(종료 3)."""
+    """Raised when the input JSON file cannot be parsed as a valid round result (exit code 3)."""
 
 
 def _list(x: Any) -> list:
@@ -78,15 +78,15 @@ def _acceptance(*req_maps: Any) -> dict | None:
 
 def summarize(data: Any, source: str | None = None) -> dict:
     if not isinstance(data, dict):
-        raise InputError("최상위가 JSON 객체가 아닙니다")
+        raise InputError("Top-level JSON value must be an object")
     wrapper, result = (data, data["result"]) if "result" in data else ({}, data)
     if isinstance(result, str):
         try:
             result = json.loads(result)
         except ValueError as exc:
-            raise InputError("result 칸이 유효한 JSON이 아닙니다") from exc
+            raise InputError("'result' field is not valid JSON") from exc
     if not isinstance(result, dict) or not any(k in result for k in RESULT_KEYS):
-        raise InputError("알 수 없는 결과 JSON 형식입니다")
+        raise InputError("Unrecognized round result JSON structure")
 
     units = []
     cautions = []
@@ -95,7 +95,7 @@ def summarize(data: Any, source: str | None = None) -> dict:
         if not d:
             continue
         impl, cont, v, repair, reverify, smoke = (_dict(d.get(k)) for k in ("impl", "cont", "v", "repair", "reverify", "smoke"))
-        uid = _text(d.get("id")) or "(id 없음)"
+        uid = _text(d.get("id")) or "(missing-id)"
         rv_blocking = len(_list((reverify or {}).get("blocking"))) if reverify else 0
         if rv_blocking > 0:
             cautions.append({"kind": "reverify_blocking", "unit": uid, "count": rv_blocking})
@@ -135,20 +135,23 @@ def summarize(data: Any, source: str | None = None) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="python -m phase_kit.results")
-    ap.add_argument("path")
-    ap.add_argument("--json", action="store_true")
+    ap = argparse.ArgumentParser(
+        prog="python -m phase_kit.results",
+        description="Parse and summarize round/workflow result JSON files.",
+    )
+    ap.add_argument("path", help="Path to result JSON file")
+    ap.add_argument("--json", action="store_true", help="Emit JSON summary")
     args = ap.parse_args(argv)
     try:
         raw = json.loads(Path(args.path).read_text(encoding="utf-8-sig"))
         s = summarize(raw, source=args.path)
     except (OSError, ValueError, InputError) as exc:
-        sys.stderr.write(f"오류: {exc}\n")
+        sys.stderr.write(f"error: {exc}\n")
         return EXIT_INPUT
     if args.json:
         sys.stdout.write(json.dumps(s, ensure_ascii=False, indent=2) + "\n")
     else:
-        sys.stdout.write(f"# 결과 요약 ({len(s['units'])}개 단위, 주의 {len(s['cautions'])}건)\n")
+        sys.stdout.write(f"# Result Summary ({len(s['units'])} units, {len(s['cautions'])} cautions)\n")
     return EXIT_OK
 
 

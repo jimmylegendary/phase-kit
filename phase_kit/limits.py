@@ -1,6 +1,6 @@
-"""시간 한도 규칙 판정기 (정책 팩 기반).
+"""Policy-driven time budget evaluator (task tier-1 warn, tier-2 stop, and phase bundle deadline).
 
-기본값은 policies/default-phase-policy.yaml을 따르며, 다른 정책 팩을 주입해 한도 계수를 교체할 수 있다.
+Defaults to policies/default-phase-policy.yaml; callers may inject a custom PhasePolicy or TimeLimitsPolicy.
 """
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ def judge_task(
     pol: policy_mod.PhasePolicy | policy_mod.TimeLimitsPolicy | None = None,
 ) -> str:
     if hours <= 0:
-        raise ValueError("계획 소요(hours)는 0보다 커야 합니다")
+        raise ValueError("Planned duration (hours) must be greater than 0")
     effective = elapsed_h - approval_wait_h
     if _exceeds(effective, stop_at(hours, pol)):
         return STOP
@@ -92,7 +92,7 @@ def judge_bundle(
     pol: policy_mod.PhasePolicy | policy_mod.TimeLimitsPolicy | None = None,
 ) -> BundleLimit:
     if total_h <= 0:
-        raise ValueError("묶음 총 예상(total)은 0보다 커야 합니다")
+        raise ValueError("Bundle total hours (total) must be greater than 0")
     tl = _tl(pol)
     elapsed = tu.hours_between(t0, now) - approval_wait_h
     if _exceeds(elapsed, total_h + tl.bundle_grace_h):
@@ -117,18 +117,18 @@ def _rule_note(hours: float, tl: policy_mod.TimeLimitsPolicy) -> str:
     w_by_factor = tl.task_warn_factor * hours >= hours + tl.task_warn_min_extra_h
     s_by_factor = tl.task_stop_factor * hours >= hours + tl.task_stop_min_extra_h
     w_min = round(tl.task_warn_min_extra_h * 60)
-    s_h = tu.fmt_hours(tl.task_stop_min_extra_h).replace("h", "시간")
+    s_h = tu.fmt_hours(tl.task_stop_min_extra_h)
     warn_note = (
-        f"계획 {tu.fmt_hours(hours)}×{tu.fmt_num(tl.task_warn_factor)}"
+        f"planned {tu.fmt_hours(hours)}x{tu.fmt_num(tl.task_warn_factor)}"
         if w_by_factor
-        else f"계획 {tu.fmt_hours(hours)}+{w_min}분(최소 규칙)"
+        else f"planned {tu.fmt_hours(hours)}+{w_min}m (min-floor rule)"
     )
     stop_note = (
-        f"계획 {tu.fmt_hours(hours)}×{tu.fmt_num(tl.task_stop_factor)}"
+        f"planned {tu.fmt_hours(hours)}x{tu.fmt_num(tl.task_stop_factor)}"
         if s_by_factor
-        else f"계획 {tu.fmt_hours(hours)}+{s_h}(최소 규칙)"
+        else f"planned {tu.fmt_hours(hours)}+{s_h} (min-floor rule)"
     )
-    return f"1단 경고 {tu.fmt_hours(warn_at(hours, tl))}({warn_note}), 2단 정지 {tu.fmt_hours(stop_at(hours, tl))}({stop_note})"
+    return f"tier-1 warn {tu.fmt_hours(warn_at(hours, tl))} ({warn_note}), tier-2 stop {tu.fmt_hours(stop_at(hours, tl))} ({stop_note})"
 
 
 def explain_task(
@@ -140,47 +140,47 @@ def explain_task(
     tl = _tl(pol)
     judgement = judge_task(hours, elapsed_h, approval_wait_h, tl)
     effective = elapsed_h - approval_wait_h
-    wait_note = f"(승인 대기 {tu.fmt_hours(approval_wait_h)} 뺌) " if approval_wait_h else ""
-    head = f"경과 {wait_note}{tu.fmt_hours(effective)}"
+    wait_note = f"(minus {tu.fmt_hours(approval_wait_h)} approval wait) " if approval_wait_h else ""
+    head = f"elapsed {wait_note}{tu.fmt_hours(effective)}"
     if judgement == STOP:
-        return f"stop {head} — 2단 정지 기준을 넘었습니다. 그 task를 멈추고 보고하세요. {_rule_note(hours, tl)}"
+        return f"stop {head} — exceeded tier-2 stop threshold. Halt this task and report. {_rule_note(hours, tl)}"
     if judgement == WARN:
-        return f"warn {head} — 1단 경고 기준을 넘었습니다. 원인을 보고 다시 계획하세요. {_rule_note(hours, tl)}"
-    return f"ok {head} — 기준 안입니다. {_rule_note(hours, tl)}"
+        return f"warn {head} — exceeded tier-1 warning threshold. Diagnose and re-plan. {_rule_note(hours, tl)}"
+    return f"ok {head} — within budget. {_rule_note(hours, tl)}"
 
 
 def explain_bundle(lim: BundleLimit, now: datetime) -> str:
-    wait = f" + 승인 대기 {tu.fmt_hours(lim.approval_wait_h)}" if lim.approval_wait_h else ""
+    wait = f" + {tu.fmt_hours(lim.approval_wait_h)} approval wait" if lim.approval_wait_h else ""
     rule = (
-        f"전체 한도 {tu.fmt_human(lim.deadline)} "
-        f"(T0 {tu.fmt_human(lim.t0)} + 총 예상 {tu.fmt_hours(lim.total_h)} + {tu.fmt_hours(lim.grace_h)}{wait}), "
-        f"예상 완료 {tu.fmt_human(lim.expected_done)}"
+        f"bundle deadline {tu.fmt_human(lim.deadline)} "
+        f"(T0 {tu.fmt_human(lim.t0)} + approved total {tu.fmt_hours(lim.total_h)} + {tu.fmt_hours(lim.grace_h)}{wait}), "
+        f"planned finish {tu.fmt_human(lim.expected_done)}"
     )
-    head = f"지금 {tu.fmt_human(now)} 실효 경과 {tu.fmt_hours(lim.elapsed_h)}"
+    head = f"now {tu.fmt_human(now)} effective elapsed {tu.fmt_hours(lim.elapsed_h)}"
     if lim.judgement == STOP:
-        return f"stop {head} — 전체 한도를 넘었습니다. 모든 작업을 멈추고 보고하세요. {rule}"
+        return f"stop {head} — exceeded phase bundle deadline. Halt all work and report. {rule}"
     if lim.judgement == WARN:
-        return f"warn {head} — 예상 완료를 넘었습니다(전체 한도 안). 원인과 남은 시간을 보고하세요. {rule}"
-    return f"ok {head} — 예상 안입니다. {rule}"
+        return f"warn {head} — past planned finish (within bundle deadline). Report root cause and remaining estimate. {rule}"
+    return f"ok {head} — within planned schedule. {rule}"
 
 
 def _build_parser():
     parser = tu.make_parser(
         "python -m phase_kit.limits",
-        "시간 한도 판정(task 1단·2단, 묶음 전체). 첫 단어가 ok|warn|stop 이다.",
+        "Evaluate task tier-1/tier-2 and phase bundle time limits. First output token is ok|warn|stop.",
         error_exit=1,
     )
-    parser.add_argument("--policy", default=None, help="정책 팩 YAML 경로(기본: default-phase-policy.yaml)")
-    sub = parser.add_subparsers(dest="cmd", required=True, title="명령", metavar="<명령>")
-    task = sub.add_parser("task", help="task 경과 판정")
-    task.add_argument("hours", type=float, help="계획 소요(시간)")
-    task.add_argument("elapsed_h", type=float, help="경과(시간, 그 task 시작부터)")
-    task.add_argument("--wait", type=float, default=0.0, help="승인 대기(시간)")
-    bundle = sub.add_parser("bundle", help="묶음 전체 한도 판정")
-    bundle.add_argument("--t0", required=True, help="승인 시각(ISO 8601, 시간대 필수)")
-    bundle.add_argument("--total", required=True, type=float, help="총 예상(시간)")
-    bundle.add_argument("--wait", type=float, default=0.0, help="승인 대기(시간)")
-    bundle.add_argument("--now", default=None, help="기준 시각(ISO 8601, 기본: 지금)")
+    parser.add_argument("--policy", default=None, help="Path to phase policy YAML (default: default-phase-policy.yaml)")
+    sub = parser.add_subparsers(dest="cmd", required=True, metavar="<command>")
+    task = sub.add_parser("task", help="Evaluate single task elapsed hours")
+    task.add_argument("hours", type=float, help="Planned duration in hours")
+    task.add_argument("elapsed_h", type=float, help="Elapsed hours since task start")
+    task.add_argument("--wait", type=float, default=0.0, help="User approval wait hours to subtract")
+    bundle = sub.add_parser("bundle", help="Evaluate phase bundle deadline")
+    bundle.add_argument("--t0", required=True, help="Approval timestamp (ISO 8601 with timezone)")
+    bundle.add_argument("--total", required=True, type=float, help="Approved total hours")
+    bundle.add_argument("--wait", type=float, default=0.0, help="User approval wait hours to subtract")
+    bundle.add_argument("--now", default=None, help="Reference timestamp (ISO 8601; defaults to current UTC)")
     return parser
 
 
@@ -191,23 +191,23 @@ def main(argv: list[str] | None = None) -> int:
         pol = policy_mod.load_policy(args.policy)
         if args.cmd == "task":
             if args.hours <= 0:
-                raise ValueError("hours는 0보다 커야 합니다")
+                raise ValueError("hours must be greater than 0")
             if args.elapsed_h < 0:
-                raise ValueError("elapsed_h는 0 이상이어야 합니다")
+                raise ValueError("elapsed_h must be >= 0")
             if args.wait < 0:
-                raise ValueError("--wait는 0 이상이어야 합니다")
+                raise ValueError("--wait must be >= 0")
             print(explain_task(args.hours, args.elapsed_h, args.wait, pol))
             return 0
         t0 = tu.parse_iso(args.t0, "--t0")
         now = tu.parse_iso(args.now, "--now") if args.now else tu.now_utc()
         if args.total <= 0:
-            raise ValueError("--total은 0보다 커야 합니다")
+            raise ValueError("--total must be greater than 0")
         if args.wait < 0:
-            raise ValueError("--wait는 0 이상이어야 합니다")
+            raise ValueError("--wait must be >= 0")
         print(explain_bundle(judge_bundle(t0, args.total, now, args.wait, pol), now))
         return 0
     except (ValueError, tu.TimeError, policy_mod.PolicyError) as exc:
-        print(f"오류: {exc}", file=sys.stderr)
+        print(f"error: {exc}", file=sys.stderr)
         return 1
 
 

@@ -1,11 +1,11 @@
-"""통합 Project Pack · Profile(v1/v2) · Lessons 스키마 및 소유권(repos + write_scope) 판정기.
+"""Unified Project Pack, Profile (v1/v2), and Lessons schema validator plus ownership (repos + write_scope) resolver.
 
-지원 토폴로지:
-1. 멀티 레포 소유권: 프로필마다 repos[].role (work | read_only | forbidden) + authorized_work_repos 일시 승격
-2. 공유 레포 내 경로 소유권: write_scope.<repo_name> 접두사 목록 (더 긴 경로 longest-prefix 우선)
-3. 멀티 세션 바인딩: session.{agent_id, workspace_id} 및 role(supervisor | lead | worker | master | audit)
-4. 공개 저장소 보호: repos[].visibility == 'public' 선언 시 내부 경로·IP·비밀 유출 가드 활성화
-5. 워커 라우팅 정책: 기본값 None(비움). 프로젝트 팩이 routing_policy를 선언한 경우에만 어댑터로 전달
+Supported topologies:
+1. Multi-repository ownership: per-profile repos[].role (work | read_only | forbidden) + temporary authorized_work_repos promotion
+2. Shared-repository sub-path ownership: write_scope.<repo_name> prefix list resolved by longest-prefix precedence
+3. Multi-session workspace binding: session.{agent_id, workspace_id} and role (supervisor | lead | worker | master | audit)
+4. Public repository hygiene: repos[].visibility == 'public' activates host-home, private-IP, and secret-token leak guards
+5. Worker routing policy: defaults to None (unrestricted); forwarded to executor adapters only when opted in by pack.yaml
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ SESSION_ROLES = ("supervisor", "lead", "worker", "master", "audit")
 
 
 class SchemaError(ValueError):
-    """팩·프로필·교훈 스키마 검증 오류."""
+    """Raised when a pack, profile, or lessons YAML fails schema validation."""
 
     def __init__(self, errors: str | list[str]):
         if isinstance(errors, str):
@@ -95,13 +95,13 @@ def _is_str_list(x: Any) -> bool:
 
 def load_yaml_file(path: Path, label: str) -> Any:
     if not path.is_file():
-        raise SchemaError(f"{label} 파일이 없습니다: {path}")
+        raise SchemaError(f"{label} file not found: {path}")
     try:
         return yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
-        raise SchemaError(f"{label} YAML 문법 오류({path}): {exc}") from exc
+        raise SchemaError(f"Invalid YAML syntax in {label} ({path}): {exc}") from exc
     except UnicodeDecodeError as exc:
-        raise SchemaError(f"{label} 파일이 UTF-8이 아닙니다({path}): {exc}") from exc
+        raise SchemaError(f"{label} file is not valid UTF-8 ({path}): {exc}") from exc
 
 
 def _resolve_rel(base_dir: Path, raw: str | None, default_rel: str | None = None) -> Path | None:
@@ -117,32 +117,32 @@ def load_pack(pack_path_or_dir: str | Path | None = None) -> ProjectPack:
     else:
         cand = Path(pack_path_or_dir)
         pack_file = (cand / "pack.yaml") if cand.is_dir() else cand
-    raw = load_yaml_file(pack_file, "프로젝트 팩")
+    raw = load_yaml_file(pack_file, "Project pack")
     if not isinstance(raw, dict) or raw.get("schema_version") != 1 or isinstance(raw.get("schema_version"), bool):
-        raise SchemaError(f"프로젝트 팩({pack_file})에는 schema_version: 1 매핑이 필요합니다")
+        raise SchemaError(f"Project pack ({pack_file}) must be a mapping with schema_version: 1")
     name = raw.get("name")
     if not isinstance(name, str) or not NAME_RE.match(name):
-        raise SchemaError(f"프로젝트 팩 name '{name}' 형식이 잘못됐습니다([a-z0-9-]+)")
+        raise SchemaError(f"Invalid project pack name '{name}' (expected [a-z0-9-]+)")
     base_dir = pack_file.resolve().parent
     profiles_dir = _resolve_rel(base_dir, raw.get("profiles_dir"), "profiles")
     assert profiles_dir is not None
     lessons_file = _resolve_rel(base_dir, raw.get("lessons_file"), None)
     lessons_mode = raw.get("lessons_mode", "overlay")
     if lessons_mode not in ("overlay", "standalone"):
-        raise SchemaError(f"lessons_mode는 overlay 또는 standalone이어야 합니다(받은 값: {lessons_mode!r})")
+        raise SchemaError(f"lessons_mode must be 'overlay' or 'standalone' (got {lessons_mode!r})")
 
     req_lessons = raw.get("required_lessons") or []
     if not _is_str_list(req_lessons):
-        raise SchemaError("required_lessons는 문자열 목록이어야 합니다")
+        raise SchemaError("required_lessons must be a list of strings")
     disallowed = raw.get("disallowed_work_overrides") or []
     if not _is_str_list(disallowed):
-        raise SchemaError("disallowed_work_overrides는 문자열 목록이어야 합니다")
+        raise SchemaError("disallowed_work_overrides must be a list of strings")
 
     rp_raw = raw.get("routing_policy")
     rp: RoutingPolicy | None = None
     if rp_raw is not None:
         if not isinstance(rp_raw, dict):
-            raise SchemaError("routing_policy는 매핑 또는 null이어야 합니다")
+            raise SchemaError("routing_policy must be a mapping or null")
         rp = RoutingPolicy(
             usage_check_cmd=rp_raw.get("usage_check_cmd"),
             forbidden_patterns=tuple(rp_raw.get("forbidden_patterns") or ()),
@@ -155,7 +155,7 @@ def load_pack(pack_path_or_dir: str | Path | None = None) -> ProjectPack:
     sw: StandingWorkerConfig | None = None
     if sw_raw is not None:
         if not isinstance(sw_raw, dict) or not isinstance(sw_raw.get("control_script"), str):
-            raise SchemaError("standing_worker에는 control_script 문자열이 필요합니다")
+            raise SchemaError("standing_worker requires a 'control_script' string")
         sw = StandingWorkerConfig(
             control_script=sw_raw["control_script"],
             approved_workers=tuple(sw_raw.get("approved_workers") or ()),
@@ -201,51 +201,51 @@ def normalize_and_validate_profile(
     *,
     strict_v1: bool = False,
 ) -> tuple[dict[str, Any] | None, list[str]]:
-    """v1 및 경량 v2 프로필을 모두 검증해 단일 정규화 dict로 만든다."""
-    p = f"프로필 {expect_name}"
+    """Validate both v1 and lightweight v2 profiles into a single normalized dictionary."""
+    p = f"Profile '{expect_name}'"
     if not isinstance(raw, dict):
-        return None, [f"{p}: 최상위가 매핑이 아닙니다"]
+        return None, [f"{p}: top-level value must be a mapping"]
     errs: list[str] = []
 
     unknown = sorted(set(raw) - KNOWN_PROFILE_KEYS)
     if unknown:
-        errs.append(f"{p}: 모르는 칸이 있습니다: {', '.join(unknown)}")
+        errs.append(f"{p}: unknown key(s): {', '.join(unknown)}")
 
     sv = raw.get("schema_version")
     if sv not in (1, 2) or isinstance(sv, bool):
-        errs.append(f"{p}: schema_version은 1 또는 2여야 합니다(받은 값: {sv!r})")
+        errs.append(f"{p}: schema_version must be 1 or 2 (got {sv!r})")
     if raw.get("name") != expect_name:
-        errs.append(f"{p}: name '{raw.get('name')}'이(가) 파일 이름 '{expect_name}'과 다릅니다")
+        errs.append(f"{p}: name '{raw.get('name')}' does not match filename '{expect_name}'")
 
     status = raw.get("status")
     if status not in ("active", "draft"):
-        errs.append(f"{p}: status는 active 또는 draft여야 합니다(받은 값: {status!r})")
+        errs.append(f"{p}: status must be 'active' or 'draft' (got {status!r})")
     runtime = raw.get("runtime", "agnostic" if sv == 2 else None)
     if runtime not in RUNTIMES:
-        errs.append(f"{p}: runtime은 {'·'.join(RUNTIMES)} 중 하나여야 합니다(받은 값: {runtime!r})")
+        errs.append(f"{p}: runtime must be one of {', '.join(RUNTIMES)} (got {runtime!r})")
 
     desc = raw.get("description") if raw.get("description") is not None else raw.get("owns")
     if not isinstance(desc, str) or not desc.strip():
-        errs.append(f"{p}: description(또는 owns) 비어 있지 않은 문자열이 필요합니다")
+        errs.append(f"{p}: description (or owns) must be a non-empty string")
         desc = ""
 
     role = raw.get("role")
     if role is not None and role not in SESSION_ROLES:
-        errs.append(f"{p}: role은 {'·'.join(SESSION_ROLES)} 중 하나여야 합니다(받은 값: {role!r})")
+        errs.append(f"{p}: role must be one of {', '.join(SESSION_ROLES)} (got {role!r})")
 
     session = raw.get("session") or {}
     if not isinstance(session, dict):
-        errs.append(f"{p}: session은 매핑이어야 합니다")
+        errs.append(f"{p}: session must be a mapping")
         session = {}
 
     if strict_v1:
         for req_k in ("read_only_paths", "test_commands", "shared_lock", "resources", "prod", "cli", "heavy_exec", "rules"):
             if req_k not in raw:
-                errs.append(f"{p}: strict_v1 모드에서 필수 칸 {req_k}가 없습니다")
+                errs.append(f"{p}: missing required key '{req_k}' in strict_v1 mode")
 
     heavy_exec = raw.get("heavy_exec", "host")
     if heavy_exec not in HEAVY_EXECS:
-        errs.append(f"{p}: heavy_exec는 host·cpu-server·gpu 중 하나여야 합니다")
+        errs.append(f"{p}: heavy_exec must be one of host, cpu-server, gpu")
 
     repos_in = raw.get("repos")
     repos: list[dict[str, Any]] = []
@@ -253,38 +253,38 @@ def normalize_and_validate_profile(
     repo_names: set[str] = set()
     repo_paths: set[str] = set()
     if not isinstance(repos_in, list) or not repos_in:
-        errs.append(f"{p}: repos는 1개 이상의 목록이어야 합니다")
+        errs.append(f"{p}: repos must be a non-empty list")
     else:
         for i, r in enumerate(repos_in):
             if not isinstance(r, dict):
-                errs.append(f"{p}: repos[{i}]이 매핑이 아닙니다")
+                errs.append(f"{p}: repos[{i}] must be a mapping")
                 continue
             unk_r = sorted(set(r) - KNOWN_REPO_KEYS)
             if unk_r:
-                errs.append(f"{p}: repos[{i}] 모르는 칸: {', '.join(unk_r)}")
+                errs.append(f"{p}: repos[{i}] unknown key(s): {', '.join(unk_r)}")
             rname, rpath, rrole = r.get("name"), r.get("path"), r.get("role")
             if not isinstance(rname, str) or not rname.strip():
-                errs.append(f"{p}: repos[{i}].name이 비었습니다")
+                errs.append(f"{p}: repos[{i}].name must be non-empty")
             elif rname in repo_names:
-                errs.append(f"{p}: 저장소 이름 중복: {rname}")
+                errs.append(f"{p}: duplicate repository name: {rname}")
             else:
                 repo_names.add(rname)
             if not isinstance(rpath, str) or not rpath.startswith("/"):
-                errs.append(f"{p}: repos[{i}].path는 절대 경로여야 합니다({rpath!r})")
+                errs.append(f"{p}: repos[{i}].path must be an absolute path ({rpath!r})")
             elif rpath in repo_paths:
-                errs.append(f"{p}: 저장소 경로 중복: {rpath}")
+                errs.append(f"{p}: duplicate repository path: {rpath}")
             else:
                 repo_paths.add(rpath)
             if rrole not in REPO_ROLES:
-                errs.append(f"{p}: repos[{i}].role은 work·read_only·forbidden 중 하나여야 합니다({rrole!r})")
+                errs.append(f"{p}: repos[{i}].role must be one of work, read_only, forbidden ({rrole!r})")
             elif rrole == "work" and isinstance(rpath, str):
                 work_paths.append(rpath)
             vis = r.get("visibility", "private")
             if vis not in VISIBILITIES:
-                errs.append(f"{p}: repos[{i}].visibility 값이 잘못됐습니다({vis!r})")
+                errs.append(f"{p}: invalid repos[{i}].visibility ({vis!r})")
             for opt_k in ("branch", "push", "worktree", "notes"):
                 if r.get(opt_k) is not None and (not isinstance(r[opt_k], str) or not r[opt_k].strip()):
-                    errs.append(f"{p}: repos[{i}].{opt_k}는 비어 있지 않은 문자열이어야 합니다")
+                    errs.append(f"{p}: repos[{i}].{opt_k} must be a non-empty string")
             repos.append({
                 "name": rname,
                 "path": rpath,
@@ -299,17 +299,17 @@ def normalize_and_validate_profile(
     ws_in = raw.get("write_scope") or {}
     write_scope: dict[str, list[str]] = {}
     if not isinstance(ws_in, dict):
-        errs.append(f"{p}: write_scope는 {{<저장소명>: [<상대경로>...]}} 매핑이어야 합니다")
+        errs.append(f"{p}: write_scope must be a mapping {{<repo_name>: [<relative_prefix>...]}}")
     else:
         for rname, prefixes in ws_in.items():
             if not isinstance(rname, str) or not _is_str_list(prefixes) or not prefixes:
-                errs.append(f"{p}: write_scope.{rname}는 비어 있지 않은 문자열 목록이어야 합니다")
+                errs.append(f"{p}: write_scope.{rname} must be a non-empty list of strings")
                 continue
             cleaned_p: list[str] = []
             for pref in prefixes:
                 sp = pref.strip().lstrip("./")
                 if not sp or sp.startswith("/") or ".." in sp.split("/"):
-                    errs.append(f"{p}: write_scope.{rname} 경로 '{pref}'는 .. 없는 저장소 내 상대 경로여야 합니다")
+                    errs.append(f"{p}: write_scope.{rname} path '{pref}' must be a repo-relative path without '..'")
                 else:
                     cleaned_p.append(sp)
             write_scope[rname] = cleaned_p
@@ -317,30 +317,30 @@ def normalize_and_validate_profile(
     rop_in = raw.get("read_only_paths") or []
     read_only_rel = raw.get("read_only") or []
     if not _is_str_list(rop_in):
-        errs.append(f"{p}: read_only_paths는 문자열 목록이어야 합니다")
+        errs.append(f"{p}: read_only_paths must be a list of strings")
         rop_in = []
     if not _is_str_list(read_only_rel):
-        errs.append(f"{p}: read_only는 문자열 목록이어야 합니다")
+        errs.append(f"{p}: read_only must be a list of strings")
         read_only_rel = []
     for pat in rop_in:
         if not pat.startswith("/"):
-            errs.append(f"{p}: read_only_paths는 절대 경로여야 합니다({pat})")
+            errs.append(f"{p}: read_only_paths entries must be absolute paths ({pat})")
         for wp in work_paths:
             if fnmatch.fnmatch(wp, pat) or wp.startswith(pat.rstrip("/") + "/"):
-                errs.append(f"{p}: 작업 저장소({wp})가 읽기 전용 경로({pat}) 안에 있습니다")
+                errs.append(f"{p}: work repository ({wp}) overlaps read_only_path ({pat})")
 
     tc_in = raw.get("test_commands") or []
     test_commands: list[dict[str, Any]] = []
     if not isinstance(tc_in, list):
-        errs.append(f"{p}: test_commands는 목록이어야 합니다")
+        errs.append(f"{p}: test_commands must be a list")
     else:
         seen_tc: set[str] = set()
         for i, tc in enumerate(tc_in):
             if not isinstance(tc, dict) or not isinstance(tc.get("name"), str) or not isinstance(tc.get("cmd"), str):
-                errs.append(f"{p}: test_commands[{i}]에는 name·cmd 문자열이 필요합니다")
+                errs.append(f"{p}: test_commands[{i}] requires 'name' and 'cmd' strings")
                 continue
             if tc["name"] in seen_tc:
-                errs.append(f"{p}: test_commands 이름 중복: {tc['name']}")
+                errs.append(f"{p}: duplicate test_commands name: {tc['name']}")
             seen_tc.add(tc["name"])
             test_commands.append({"name": tc["name"], "cmd": tc["cmd"], "notes": tc.get("notes")})
 
@@ -348,30 +348,30 @@ def normalize_and_validate_profile(
     shared_lock = {"path": None, "heavy_ops": [], "rules": []}
     if sl_in is not None:
         if not isinstance(sl_in, dict):
-            errs.append(f"{p}: shared_lock은 매핑이어야 합니다")
+            errs.append(f"{p}: shared_lock must be a mapping")
         else:
             lp = sl_in.get("path")
             if lp is not None and (not isinstance(lp, str) or not lp.startswith("/")):
-                errs.append(f"{p}: shared_lock.path는 절대 경로 또는 null이어야 합니다")
+                errs.append(f"{p}: shared_lock.path must be an absolute path or null")
             hops = sl_in.get("heavy_ops") or []
             srules = sl_in.get("rules") or []
             if not _is_str_list(hops) or not _is_str_list(srules):
-                errs.append(f"{p}: shared_lock.heavy_ops와 rules는 문자열 목록이어야 합니다")
+                errs.append(f"{p}: shared_lock.heavy_ops and rules must be lists of strings")
             if lp is None and hops:
-                errs.append(f"{p}: heavy_ops가 있는데 shared_lock.path가 null입니다")
+                errs.append(f"{p}: shared_lock.path cannot be null when heavy_ops is non-empty")
             shared_lock = {"path": lp, "heavy_ops": list(hops), "rules": list(srules)}
 
     res_in = raw.get("resources")
     resources = {"mem_available_min_gib": None, "io_full_avg10_max_pct": None, "wait_retry_min": None, "wait_max_min": None}
     if res_in is not None:
         if not isinstance(res_in, dict):
-            errs.append(f"{p}: resources는 매핑이어야 합니다")
+            errs.append(f"{p}: resources must be a mapping")
         else:
             for k, v in res_in.items():
                 if k not in resources:
-                    errs.append(f"{p}: resources 모르는 칸: {k}")
+                    errs.append(f"{p}: unknown resources key: {k}")
                 elif v is not None and (not _is_num(v) or v < 0):
-                    errs.append(f"{p}: resources.{k}는 0 이상 숫자 또는 null이어야 합니다")
+                    errs.append(f"{p}: resources.{k} must be a non-negative number or null")
                 else:
                     resources[k] = v
 
@@ -379,71 +379,71 @@ def normalize_and_validate_profile(
     prod = {"ports": [], "paths": [], "forbid": []}
     if prod_in is not None:
         if not isinstance(prod_in, dict):
-            errs.append(f"{p}: prod는 매핑이어야 합니다")
+            errs.append(f"{p}: prod must be a mapping")
         else:
             pports = prod_in.get("ports") or []
             ppaths = prod_in.get("paths") or []
             pforbid = prod_in.get("forbid") or []
             if not (isinstance(pports, list) and all(_is_int(x) and 1 <= x <= 65535 for x in pports)):
-                errs.append(f"{p}: prod.ports는 1~65535 정수 목록이어야 합니다")
+                errs.append(f"{p}: prod.ports must be a list of integers in 1..65535")
             if not _is_str_list(ppaths) or not _is_str_list(pforbid):
-                errs.append(f"{p}: prod.paths·forbid는 문자열 목록이어야 합니다")
+                errs.append(f"{p}: prod.paths and prod.forbid must be lists of strings")
             prod = {"ports": list(pports), "paths": list(ppaths), "forbid": list(pforbid)}
 
     ts_in = raw.get("test_servers")
     test_servers = None
     if ts_in is not None:
         if not isinstance(ts_in, dict):
-            errs.append(f"{p}: test_servers는 매핑이어야 합니다")
+            errs.append(f"{p}: test_servers must be a mapping")
         else:
             tp = ts_in.get("ports") or []
             tc_p = ts_in.get("closed_ports") or []
             if not (isinstance(tp, list) and all(_is_int(x) and 1 <= x <= 65535 for x in tp)):
-                errs.append(f"{p}: test_servers.ports는 정수 목록이어야 합니다")
+                errs.append(f"{p}: test_servers.ports must be a list of valid port integers")
             if not (isinstance(tc_p, list) and all(_is_int(x) and 1 <= x <= 65535 for x in tc_p)):
-                errs.append(f"{p}: test_servers.closed_ports는 정수 목록이어야 합니다")
+                errs.append(f"{p}: test_servers.closed_ports must be a list of valid port integers")
             if set(tp) & set(tc_p):
-                errs.append(f"{p}: test_servers.ports와 closed_ports가 겹칩니다")
+                errs.append(f"{p}: test_servers.ports and closed_ports overlap")
             if (set(tp) | set(tc_p)) & set(prod["ports"]):
-                errs.append(f"{p}: test_servers 포트가 운영 포트(prod.ports)와 겹칩니다")
+                errs.append(f"{p}: test_servers ports overlap production ports (prod.ports)")
             test_servers = {"ports": list(tp), "closed_ports": list(tc_p)}
 
     cli_in = raw.get("cli") or []
     cli_list: list[dict[str, Any]] = []
     if not isinstance(cli_in, list):
-        errs.append(f"{p}: cli는 목록이어야 합니다")
+        errs.append(f"{p}: cli must be a list")
     else:
         for i, c in enumerate(cli_in):
             if not isinstance(c, dict) or not isinstance(c.get("name"), str) or not isinstance(c.get("must"), str):
-                errs.append(f"{p}: cli[{i}]에 name·must가 필요합니다")
+                errs.append(f"{p}: cli[{i}] requires 'name' and 'must' strings")
             else:
                 cli_list.append({"name": c["name"], "must": c["must"], "why": c.get("why")})
 
     ev_root = raw.get("evidence_root") or "/tmp/pk-evidence"
     if not isinstance(ev_root, str) or not ev_root.startswith("/"):
-        errs.append(f"{p}: evidence_root는 절대 경로여야 합니다")
+        errs.append(f"{p}: evidence_root must be an absolute path")
     else:
         for wp in work_paths:
             if ev_root == wp or ev_root.startswith(wp.rstrip("/") + "/"):
-                errs.append(f"{p}: evidence_root({ev_root})가 작업 저장소({wp}) 안에 있습니다")
+                errs.append(f"{p}: evidence_root ({ev_root}) cannot reside inside work repository ({wp})")
 
     rules_in = raw.get("rules") or []
     if not _is_str_list(rules_in):
-        errs.append(f"{p}: rules는 문자열 목록이어야 합니다")
+        errs.append(f"{p}: rules must be a list of strings")
         rules_in = []
 
     assumes_in = raw.get("assumes") or []
     if not _is_str_list(assumes_in):
-        errs.append(f"{p}: assumes는 문자열 목록이어야 합니다")
+        errs.append(f"{p}: assumes must be a list of strings")
         assumes_in = []
 
     if status == "active":
         if not work_paths:
-            errs.append(f"{p}: status가 active이면 role: work 저장소가 1개 이상 있어야 합니다")
+            errs.append(f"{p}: active profiles must have at least one repository with role: work")
         if strict_v1 and not test_commands:
-            errs.append(f"{p}: strict_v1 active 프로필에는 test_commands가 1개 이상 있어야 합니다")
+            errs.append(f"{p}: strict_v1 active profiles require at least one test_commands entry")
         if strict_v1 and not rules_in:
-            errs.append(f"{p}: strict_v1 active 프로필에는 rules가 1개 이상 있어야 합니다")
+            errs.append(f"{p}: strict_v1 active profiles require at least one rules entry")
 
     if errs:
         return None, errs
@@ -483,14 +483,14 @@ def load_profile(
     strict_v1: bool = False,
 ) -> dict[str, Any]:
     if not isinstance(name, str) or not NAME_RE.match(name):
-        raise SchemaError(f"프로필 이름 '{name}' 형식이 잘못됐습니다([a-z0-9-]+)")
+        raise SchemaError(f"Invalid profile name '{name}' (expected [a-z0-9-]+)")
     path = profiles_dir / f"{name}.yaml"
-    raw = load_yaml_file(path, f"프로필 {name}")
+    raw = load_yaml_file(path, f"Profile '{name}'")
     prof, errs = normalize_and_validate_profile(raw, name, strict_v1=strict_v1)
     if errs or prof is None:
         raise SchemaError(errs)
     if prof["status"] == "draft" and not allow_draft:
-        raise SchemaError(f"프로필 {name}은 초안(status: draft)입니다 — --allow-draft로만 사용할 수 있습니다")
+        raise SchemaError(f"Profile '{name}' has status: draft — pass --allow-draft to compile it")
     return prof
 
 
@@ -523,18 +523,18 @@ def check_write_scope_access(
     rel_path: str,
     all_profiles: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[bool, str]:
-    """프로필이 repo_name 내 rel_path를 수정할 권한이 있는지 판정한다 (더 긴 하위 경로 longest-prefix 우선)."""
+    """Determine whether `profile` is permitted to modify `rel_path` inside `repo_name` using longest-prefix precedence."""
     norm_rel = rel_path.strip().lstrip("./")
     for ro_pref in profile.get("read_only_rel") or ():
         matched, _ = _matches_scope_prefix(norm_rel, ro_pref)
         if matched:
-            return False, f"프로필 '{profile['name']}'의 읽기 전용 경로('{ro_pref}')입니다: {norm_rel}"
+            return False, f"Path '{norm_rel}' matches read-only path '{ro_pref}' in profile '{profile['name']}'"
 
     repo_entry = next((r for r in profile["repos"] if r["name"] == repo_name), None)
     if repo_entry is None:
-        return False, f"프로필 '{profile['name']}'에 선언되지 않은 저장소입니다: {repo_name}"
+        return False, f"Repository '{repo_name}' is not declared in profile '{profile['name']}'"
     if repo_entry["role"] != "work":
-        return False, f"저장소 '{repo_name}'은 프로필 '{profile['name']}'에서 role={repo_entry['role']}이므로 수정할 수 없습니다"
+        return False, f"Repository '{repo_name}' has role={repo_entry['role']} in profile '{profile['name']}' and cannot be modified"
 
     own_scopes = (profile.get("write_scope") or {}).get(repo_name)
     own_best_len = -1
@@ -546,7 +546,7 @@ def check_write_scope_access(
         if own_best_len < 0:
             return (
                 False,
-                f"파일 '{repo_name}:{norm_rel}'이 프로필 '{profile['name']}'의 허용 write_scope({own_scopes}) 밖입니다",
+                f"File '{repo_name}:{norm_rel}' is outside profile '{profile['name']}' allowed write_scope ({own_scopes})",
             )
 
     if all_profiles:
@@ -561,39 +561,39 @@ def check_write_scope_access(
                 if ok and (own_best_len < 0 or olen > own_best_len):
                     return (
                         False,
-                        f"파일 '{repo_name}:{norm_rel}'은 다른 역할('{other_name}')이 더 구체적인 write_scope('{opref}')로 소유합니다",
+                        f"File '{repo_name}:{norm_rel}' is owned by sibling profile '{other_name}' via more specific write_scope '{opref}'",
                     )
 
     return True, "ok"
 
 
 def parse_lessons_file(path: Path) -> list[dict[str, Any]]:
-    data = load_yaml_file(path, "교훈")
-    p = f"교훈 파일 {path.name}"
+    data = load_yaml_file(path, "Lessons")
+    p = f"Lessons file '{path.name}'"
     if not isinstance(data, dict) or data.get("schema_version") != 1 or not isinstance(data.get("lessons"), list):
-        raise SchemaError(f"{p}: schema_version: 1과 lessons 목록이 필요합니다")
+        raise SchemaError(f"{p}: requires schema_version: 1 and a 'lessons' list")
     errs: list[str] = []
     seen: set[str] = set()
     for i, l in enumerate(data["lessons"]):
         if not isinstance(l, dict):
-            errs.append(f"{p}: lessons[{i}]이 매핑이 아닙니다")
+            errs.append(f"{p}: lessons[{i}] must be a mapping")
             continue
         lid = l.get("id")
         if not isinstance(lid, str) or not ID_RE.match(lid):
-            errs.append(f"{p}: lessons[{i}].id '{lid}' 형식이 잘못됐습니다([A-Za-z0-9-]+)")
+            errs.append(f"{p}: invalid lessons[{i}].id '{lid}' (expected [A-Za-z0-9-]+)")
             continue
         if lid in seen:
-            errs.append(f"{p}: 교훈 id 중복: {lid}")
+            errs.append(f"{p}: duplicate lesson id: {lid}")
         seen.add(lid)
         rule = l.get("rule")
         if not isinstance(rule, str) or not rule.strip() or "\n" in rule or "\t" in rule:
-            errs.append(f"{p}: {lid}.rule은 줄바꿈·탭 없는 단일 행 문자열이어야 합니다")
+            errs.append(f"{p}: {lid}.rule must be a single-line string without newlines or tabs")
         aud = l.get("audience")
         if not (isinstance(aud, list) and aud and all(a in AUDIENCES for a in aud)):
-            errs.append(f"{p}: {lid}.audience는 agent·gate·master 중 1개 이상이어야 합니다")
+            errs.append(f"{p}: {lid}.audience must be a non-empty subset of agent, gate, master")
         ap = l.get("applies_to")
         if not (_is_str_list(ap) and ap):
-            errs.append(f"{p}: {lid}.applies_to는 프로필 목록 또는 [all]이어야 합니다")
+            errs.append(f"{p}: {lid}.applies_to must be a list of profile names or [all]")
     if errs:
         raise SchemaError(errs)
     return list(data["lessons"])
@@ -642,12 +642,12 @@ def apply_authorized_work_repos(
     for name in overrides:
         repo = by_name.get(name)
         if repo is None:
-            raise SchemaError(f"authorized_work_repos: 프로필 '{profile['name']}'에 '{name}' 저장소가 없습니다")
+            raise SchemaError(f"authorized_work_repos: repository '{name}' is not declared in profile '{profile['name']}'")
         if repo["role"] == "forbidden":
-            raise SchemaError(f"authorized_work_repos: 접근 금지(forbidden) 저장소 '{name}'은 작업 저장소로 승격할 수 없습니다")
+            raise SchemaError(f"authorized_work_repos: forbidden repository '{name}' cannot be promoted to role=work")
         for pat in pack.disallowed_work_overrides:
             if fnmatch.fnmatch(name, pat) or name == pat:
-                raise SchemaError(f"authorized_work_repos: 타 세션 소유 저장소 '{name}'은 작업 저장소로 승격할 수 없습니다")
+                raise SchemaError(f"authorized_work_repos: sibling-session-owned repository '{name}' cannot be promoted to role=work")
         allowed_set.add(name)
 
     new_repos: list[dict[str, Any]] = []

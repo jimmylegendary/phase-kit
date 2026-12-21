@@ -1,18 +1,18 @@
 #!/bin/bash
-# phase-kit 전체 시험 게이트 — 실패·오류·skip·xfail·xpass가 모두 0건이어야 exit 0.
+# phase-kit full validation gate — exits 0 only when failed, errors, skipped, xfailed, and xpassed are all 0.
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)"
 if [ -z "$ROOT" ] || ! cd "$ROOT"; then
-  echo "check 실패: 저장소 루트로 이동하지 못했습니다"
+  echo "check failed: could not change directory to repository root"
   exit 1
 fi
 
 if ! command -v node >/dev/null 2>&1 || ! node --version >/dev/null 2>&1; then
-  echo "check 실패: node가 PATH에 없습니다"
+  echo "check failed: node is not available on PATH"
   exit 1
 fi
 if [ ! -x .venv/bin/python ]; then
-  echo "check 실패: .venv/bin/python이 없습니다"
+  echo "check failed: .venv/bin/python not found"
   exit 1
 fi
 
@@ -36,18 +36,18 @@ XFAILED="$(count_lines XFAIL)"
 XPASSED="$(count_lines XPASS)"
 
 REASONS=""
-[ "$RC" -ne 0 ] && REASONS="$REASONS pytest 종료 코드 $RC;"
-[ "$FAILED" -gt 0 ] && REASONS="$REASONS 실패 ${FAILED}건;"
-[ "$ERRORS" -gt 0 ] && REASONS="$REASONS 오류 ${ERRORS}건;"
-[ "$SKIPPED" -gt 0 ] && REASONS="$REASONS skipped ${SKIPPED}건;"
-[ "$XFAILED" -gt 0 ] && REASONS="$REASONS xfailed ${XFAILED}건;"
-[ "$XPASSED" -gt 0 ] && REASONS="$REASONS xpassed ${XPASSED}건;"
-[ "$PASSED" -eq 0 ] && REASONS="$REASONS 통과한 시험이 0건;"
+[ "$RC" -ne 0 ] && REASONS="$REASONS pytest exit code $RC;"
+[ "$FAILED" -gt 0 ] && REASONS="$REASONS failed=${FAILED};"
+[ "$ERRORS" -gt 0 ] && REASONS="$REASONS errors=${ERRORS};"
+[ "$SKIPPED" -gt 0 ] && REASONS="$REASONS skipped=${SKIPPED};"
+[ "$XFAILED" -gt 0 ] && REASONS="$REASONS xfailed=${XFAILED};"
+[ "$XPASSED" -gt 0 ] && REASONS="$REASONS xpassed=${XPASSED};"
+[ "$PASSED" -eq 0 ] && REASONS="$REASONS passed=0;"
 
 if [ -n "$REASONS" ]; then
-  echo "check 실패:$REASONS"
-  echo "check 요약: 통과 $PASSED · 실패 $((FAILED + ERRORS)) (skipped $SKIPPED · xfailed $XFAILED · xpassed $XPASSED) → 실패"
+  echo "check failed:$REASONS"
+  echo "check summary: passed $PASSED | failed $((FAILED + ERRORS)) (skipped $SKIPPED | xfailed $XFAILED | xpassed $XPASSED) -> FAIL"
   exit 1
 fi
-echo "check 요약: 통과 $PASSED · 실패 0 (skipped 0 · xfailed 0 · xpassed 0) → 통과"
+echo "check summary: passed $PASSED | failed 0 (skipped 0 | xfailed 0 | xpassed 0) -> PASS"
 exit 0

@@ -3,70 +3,70 @@ name: acme-phase-ops
 description: "Use when running multi-phase builds across Acme Core, Acme Gateway, and Acme Audit sessions under phase-kit rules."
 ---
 
-# acme-phase-ops — Acme 3세션 phase·라운드 운영 (예제 파생 스킬)
+# acme-phase-ops — Acme 3-Session Phase & Round Operations (Derived Skill Example)
 
-`phase-kit` 부모 템플릿의 slot을 채워 빌드 타임에 단일 `SKILL.md`로 합성한 멀티레포 프로젝트 파생 스킬 예제다.
+Example derived multi-repository project skill compiled at build time into a single standalone `SKILL.md` by filling declared slots in the `phase-kit` parent template.
 
-- **쓰는 때** — 여러 phase·task로 된 제품·문서·감사 작업을 계획·실행·감시·보고할 때. 3개 세션 프로필(`acme-core`, `acme-gateway`, `acme-audit`)을 `--pack examples/multi-repo-pack`으로 컴파일해 발주한다.
-- **쓰지 않는 때:** 단일·사소한 작업(직접 처리), 이 절차가 필요 없는 일반 코딩.
-- **도구 실행 환경:** `PK=<phase-kit 경로>`, `PACK=$PK/examples/multi-repo-pack`, `PY=$PK/.venv/bin/python`.
+- **When to use** — Planning, pre-reviewing, executing, monitoring, and reporting multi-phase product, documentation, or audit work across tasks and rounds. Compiles and dispatches across 3 session profiles (`acme-core`, `acme-gateway`, `acme-audit`) with `--pack examples/multi-repo-pack`.
+- **When NOT to use:** Single-step or trivial edits (handle directly) and ordinary coding tasks that do not require phase orchestration.
+- **Tooling environment:** `PK=<path-to-phase-kit>`, `PACK=$PK/examples/multi-repo-pack`, `PY=$PK/.venv/bin/python`.
 
-## Acme 3대 세션 역할 (합성 예제)
+## Acme 3-Session Topology (Synthetic Example)
 
-| 세션 | 워크스페이스 | 프로필 | 작업 범위(`role: work`) |
+| Session | Workspace | Profile | Owned Work Scope (`role: work`) |
 |---|---|---|---|
-| **Acme Core** | `ws_acme_core` | `acme-core.yaml` | `/srv/acme/repos/acme-core` (`acme-contracts`는 승인 라운드에서만 승격) |
-| **Acme Gateway** | `ws_acme_gateway` | `acme-gateway.yaml` | `/srv/acme/repos/acme-gateway` (운영 포트 `8080·8443` 건드리지 않음) |
-| **Acme Audit** | `ws_acme_audit` | `acme-audit.yaml` | `/srv/acme/audit-ledger` (컨트롤 플레인 및 독립 감사) |
+| **Acme Core** | `ws_acme_core` | `acme-core.yaml` | `/srv/acme/repos/acme-core` (`acme-contracts` promoted only in approved rounds) |
+| **Acme Gateway** | `ws_acme_gateway` | `acme-gateway.yaml` | `/srv/acme/repos/acme-gateway` (never touch production ports `8080, 8443`) |
+| **Acme Audit** | `ws_acme_audit` | `acme-audit.yaml` | `/srv/acme/audit-ledger` (control-plane coordination and independent audit) |
 
-### 프로젝트 워커 라우팅 정책 (예제 Slot)
+### Project Worker Routing Policy (Example Slot)
 
-- `pack.yaml`의 `routing_policy`에 따라 `*deprecated-preview*` 모델 계열을 워커에서 제외하고 쿼터 확인 뒤 균형 배정한다.
+- Per `routing_policy` in `pack.yaml`, exclude `*deprecated-preview*` model families from worker assignments and balance dispatch across approved quota pools.
 
-### Acme 도메인 불변 가드레일 (예제 Slot)
+### Acme Domain Invariant Guardrails (Example Slot)
 
-- API 스키마 변경 시 반드시 `acme-contracts` 계약 검증을 함께 통과시켜야 한다(`ACME-1-schema-contract-sync`).
+- Any API schema modification must pass `acme-contracts` contract verification within the same round (`ACME-1-schema-contract-sync`).
 
-## 절차 (phase·라운드마다)
+## Procedure (Every Phase & Round)
 
-1. **계획.** 계획 YAML(예시 `examples/multi-repo-pack/sample-plan.yaml`)에 phase의 task를 적고 `$PY -m phase_kit.plan check <plan.yaml>` → `table`로 표와 한도를 확인해 사용자 승인을 받은 뒤 `plan approve <plan.yaml>`로 `approved_total_h`를 고정한다. 시각(`started`·`finished`)은 반드시 `date` 출력을 먼저 확인한 다음 명령에서 적는다(`L29`).
-2. **결정표.** 조사·검토가 남긴 막힘과 정책 질문은 계획 문서의 "마스터 결정" 표로 모으고, 직전 판정 요청서의 남은 범위가 빠짐없이 task에 들어갔는지 한 줄씩 대조한다(`L30`).
-3. **라운드 명세.** YAML로 작성한다(예시 `examples/multi-repo-pack/sample-round.yaml`). 수용 항목(`accept`)은 반드시 문자열 목록으로 적는다.
-4. **금붕어 사전 검토 (필수).** 라운드 실행 전에 맥락 없는 검토자에게 지시문을 읽혀 `[A]` 막힘·`[B]` 넣을 사실·`[C]` 위험·`[D]` 사소함을 잡고 원문을 `goldfish-review.txt`로 남긴다.
-- 사전 검토 프롬프트 생성:
+1. **Plan.** Define the phase tasks in a plan YAML (see `examples/multi-repo-pack/sample-plan.yaml`), validate and render the schedule/limit table via `$PY -m phase_kit.plan check <plan.yaml>` -> `table`, obtain user approval, and freeze `approved_total_h` with `plan approve <plan.yaml>`. Always inspect the live system clock (`date`) output first before stamping `started` or `finished` timestamps (`L29`).
+2. **Decision Table.** Consolidate blockers and policy questions uncovered during research or review into the plan's "Master Decisions" table, and cross-check line-by-line that all remaining scope from the previous decision request is accounted for in tasks (`L30`).
+3. **Round Specification.** Author the round spec in YAML (see `examples/multi-repo-pack/sample-round.yaml`). Acceptance items (`accept`) must always be a non-empty list of strings.
+4. **Goldfish Pre-Review (Mandatory).** Before executing any round, have a zero-context reviewer audit the compiled instructions to catch `[A]` blockers, `[B]` missing facts / ambiguities, `[C]` risks / waste, and `[D]` minor checks, archiving the raw output as `goldfish-review.txt`.
+- Generate the zero-context pre-review prompt:
   ```bash
   "$PY" -m phase_kit.compiler prereview "$PACK/sample-round.yaml" --pack "$PACK" -o /tmp/acme-r1/prereview.txt
   ```
-5. **관리형 워커 실행 (`managed-worker`, `notifyOnFinish: true`).**
-- 단위 프롬프트 생성 및 발주:
+5. **Managed Worker Execution (`managed-worker`, `notifyOnFinish: true`).**
+- Generate unit prompt and dispatch:
   ```bash
   "$PY" -m phase_kit.compiler unit-prompt "$PACK/sample-round.yaml" --pack "$PACK" --unit U1 \
     --receipt-path /tmp/acme-r1/U1-receipt.json -o /tmp/acme-r1/U1-prompt.txt
   ```
-6. **감시·결과 대조·보고.** 시간 한도는 `$PY -m phase_kit.limits`로 계산한다(손 계산 금지). 보고 양식(`prompts/report_checkpoint.txt`·`prompts/report_milestone.txt`·`prompts/report_phase_end.txt`)은 `$PY -m phase_kit.render`로 채운다. 워커 주장만 믿지 않고 마스터가 실제 산출물·커밋·화면 캡처(`L28`)·계약 스키마 호환성(`ACME-1`)를 직접 확인한다.
+6. **Monitor, Audit & Report.** Compute time budgets strictly via `$PY -m phase_kit.limits` (never calculate by hand). Render report templates (`prompts/report_checkpoint.txt`, `prompts/report_milestone.txt`, `prompts/report_phase_end.txt`) via `$PY -m phase_kit.render`. Never rely solely on worker claims — the lead/master session must directly inspect real artifacts, commits, and empirical evidence (`L28`), plus contract schema compatibility (`ACME-1`).
 
-## 시간 한도
+## Time Limits
 
-| 한도 | 정의 | 넘으면 |
+| Budget Tier | Definition | Action When Exceeded |
 |---|---|---|
-| phase 전체 | T0(승인 시각) + 승인 총 예상 + 24h. 재계획으로 늘지 않는다 | 모든 작업을 멈추고 원인 소명과 시간을 줄일 방법을 보고한다 |
-| task 1단 경고 | 소요 × 1.5(최소 +30분), task 시작부터 잰다 | 마스터가 다시 계획하고 기록한 뒤 짧게 알린다 |
-| task 2단 정지 | 소요 × 2(최소 +1h) | 그 task를 멈추고 보고한다. 승인 뒤 재개 |
+| **Phase Bundle Deadline** | `T0 (approval time) + approved_total_h + 24h` (never increases on re-planning) | Halt all work immediately and report root cause plus scope-reduction options |
+| **Task Tier 1 Warning** | `planned_hours * 1.5` (minimum `+30m`), measured from task start | Re-plan, record in the plan file, and post a brief status note |
+| **Task Tier 2 Stop** | `planned_hours * 2.0` (minimum `+1h`) | Stop that task, report options, and resume only after approval |
 
-- 승인 대기만 빼고(`approval_wait_h`), 계정 한도·호스트 부하·서버 기동 대기는 벽시계에 넣는다.
+- Exclude only user approval wait (`approval_wait_h`); quota waits, host load, and server startup time count toward wall-clock elapsed hours.
 
-## 라운드 종료 시 5대 트리거 조건부 스킬/교훈 업데이트 규칙
+## Conditional 5-Trigger Skill & Lesson Evolution Rule
 
-라운드를 마칠 때마다 무조건 규칙을 늘리지 않는다. 아래 **5대 트리거** 중 하나 이상이 실제로 발생했을 때만 `examples/multi-repo-pack/lessons.yaml` 또는 `profiles/*.yaml`을 개정한다:
+Do not add rules reflexively after every round. Update `examples/multi-repo-pack/lessons.yaml` or `profiles/*.yaml` **only** when one or more of the **5 Triggers** actually occurred during the round:
 
-1. **① 사용자 교정 또는 반려:** 사용자가 작업 방향, 범위, 보고 방식, 판정 기준을 교정하거나 산출물을 반려했을 때.
-2. **② 사후 발견된 측정·검증 사각지대:** 검증·gate·적대적 감사에서 이전 규칙이 놓친 착시·사각지대(예: 스키마 버전 불일치)가 드러났을 때.
-3. **③ 한도 초과 또는 재작업:** 시간·메모리·디스크 한도를 넘겼거나 파일 소유권 충돌·전제 오류로 단위를 재작업했을 때.
-4. **④ 스킬에 없어 즉석 판단한 반복 절차:** 시험 서버 포트 정리처럼 문서에 없어 즉석에서 판단했으나 다음 라운드에도 반복될 절차일 때.
-5. **⑤ 운영 사실 변경:** 서비스 포트(`8080·8443`), 저장소 경로, 워크스페이스 ID 등 운영 정본 사실이 바뀌었을 때.
+1. **Trigger 1 — User Correction or Rejection:** The user corrected direction, scope, reporting format, or judgment criteria, or rejected an output.
+2. **Trigger 2 — Post-Hoc Measurement or Verification Blind Spot:** Verification, gates, or adversarial audit uncovered an illusion or blind spot (e.g., contract schema version mismatch) missed by existing rules.
+3. **Trigger 3 — Budget Overrun or Unit Rework:** A unit exceeded time/memory/disk budgets or required rework due to file-ownership collisions or false assumptions.
+4. **Trigger 4 — Recurring Improvised Procedure:** Such as test server port cleanup — A procedure missing from the skill had to be improvised and will recur in future rounds.
+5. **Trigger 5 — Operational Fact Change:** Service ports (`8080, 8443`), repository paths, workspace IDs, or other canonical operational facts changed.
 
-- **개정 수칙** — 새 교훈·규칙을 넣을 때는 기존 `lessons.yaml`·`profiles/*.yaml`의 중복 문장을 통합한다. 각 문자열은 줄바꿈·탭 없는 단일 행으로 적고 `$PK/scripts/check.sh` 전수 통과를 확인한 뒤 변경 파일만 명시적 경로로 커밋한다. 검수 뒤 변경 파일만 명시 경로로 커밋한다.
+- **Revision Discipline** — Merge duplicate rules across `lessons.yaml` and `profiles/*.yaml` when adding a new lesson. Keep each lesson string single-line (no newlines or tabs), verify `$PK/scripts/check.sh` passes completely, and commit only modified files by explicit path. Commit modified files by explicit path after lead inspection.
 
-## 시험
+## Validation Gate
 
-`$PK/scripts/check.sh` — 전체 pytest를 실행해 실패·오류·skip·xfail·xpass가 모두 `0`일 때만 통과(exit 0)한다.
+`$PK/scripts/check.sh` — Runs the full pytest suite and exits `0` strictly when `failed`, `errors`, `skipped`, `xfailed`, and `xpassed` are all `0`.

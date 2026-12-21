@@ -1,8 +1,8 @@
-# packs/default/pack.yaml — 순수 범용 기본 프로젝트 팩.
-# 워커 모델 선택·쿼터 제한(routing_policy)은 비워 두며(null), 프로젝트별 팩에서 필요할 때만 선언한다.
+# packs/default/pack.yaml — Universal default project pack.
+# Worker model routing and quota restrictions (routing_policy) default to null and are opt-in per derived project pack.
 schema_version: 1
 name: default
-description: "단일·멀티 레포 및 멀티 세션을 지원하는 기본 범용 프로젝트 팩(모델 제한·클라우드 종속 없음)"
+description: "Universal default project pack for single-repo, multi-repo, and multi-session orchestration (no model bans or cloud lock-in)"
 profiles_dir: profiles
 lessons_file: null
 lessons_mode: overlay

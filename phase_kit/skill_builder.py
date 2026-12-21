@@ -1,10 +1,10 @@
-"""빌드 타임 SKILL.md 슬롯 합성기 및 바이트 동치 검증기.
+"""Compile-time SKILL.md slot composer and SHA-256 byte-parity verifier.
 
-원칙:
-1. 런타임에 자식 SKILL.md가 부모 SKILL.md를 다시 읽게 하는 이중 로딩을 쓰지 않는다.
-2. 부모 템플릿은 고유 id·version과 허용된 required_slots / optional_block_slots를 명시 선언한다.
-3. 자식 slot YAML은 부모 id와 version을 고정(pin)하고, 선언된 slot만 채워 단일 표준 SKILL.md를 생성한다.
-4. 재구성 동치 시험(--verify-against <원본 SKILL.md>)은 SHA-256 바이트 단위 100% 일치를 검증한다.
+Design principles:
+1. Never double-load parent and child SKILL.md files at runtime.
+2. The parent template explicitly declares its id, version, required-slots, and optional-block-slots.
+3. Child slot YAML files pin parent_id + parent_version and fill only declared slots to emit one standard SKILL.md.
+4. Parity verification (--verify-against <reference SKILL.md>) enforces 100% SHA-256 byte equality.
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ _ANY_LEFTOVER_RE = re.compile(r"\{\{(?:slot|block_slot):[a-z0-9_]+\}\}|<!--\s*(?
 
 
 class SkillBuildError(ValueError):
-    """SKILL.md 슬롯 합성 또는 바이트 동치 검증 실패."""
+    """Raised when SKILL.md slot composition or byte-parity verification fails."""
 
 
 @dataclass(frozen=True)
@@ -48,21 +48,21 @@ class ParentTemplate:
 def parse_parent_template(path: str | Path | None = None) -> ParentTemplate:
     target = Path(path) if path is not None else DEFAULT_PARENT_TEMPLATE
     if not target.is_file():
-        raise SkillBuildError(f"부모 템플릿 파일이 없습니다: {target}")
+        raise SkillBuildError(f"Parent template file not found: {target}")
     raw = target.read_text(encoding="utf-8")
     m = _PARENT_HEADER_RE.match(raw)
     if not m:
         raise SkillBuildError(
-            f"부모 템플릿({target}) 맨 위에 skill-parent(id/version), required-slots, optional-block-slots 선언 주석 3줄이 필요합니다"
+            f"Parent template ({target}) must start with 3 metadata comment lines: skill-parent (id/version), required-slots, and optional-block-slots"
         )
     tid, ver, req_csv, opt_csv = m.groups()
     req = tuple(s.strip() for s in req_csv.split(",") if s.strip())
     opt = tuple(s.strip() for s in opt_csv.split(",") if s.strip())
     if not req:
-        raise SkillBuildError("부모 템플릿에 required-slots가 비었습니다")
+        raise SkillBuildError("Parent template required-slots list is empty")
     overlap = set(req) & set(opt)
     if overlap:
-        raise SkillBuildError(f"부모 템플릿의 required-slots와 optional-block-slots가 겹칩니다: {sorted(overlap)}")
+        raise SkillBuildError(f"Parent template required-slots and optional-block-slots overlap: {sorted(overlap)}")
 
     body = raw[m.end():]
     used_inline = set(_INLINE_SLOT_RE.findall(body))
@@ -71,13 +71,13 @@ def parse_parent_template(path: str | Path | None = None) -> ParentTemplate:
         missing_in_body = sorted(set(req) - used_inline)
         undeclared_in_body = sorted(used_inline - set(req))
         raise SkillBuildError(
-            f"부모 템플릿 본문 인라인 slot 불일치 (선언만 됨={missing_in_body}, 미선언 사용={undeclared_in_body})"
+            f"Parent template inline slot mismatch (declared_but_unused={missing_in_body}, undeclared_in_body={undeclared_in_body})"
         )
     if used_blocks != set(opt):
         missing_b = sorted(set(opt) - used_blocks)
         undeclared_b = sorted(used_blocks - set(opt))
         raise SkillBuildError(
-            f"부모 템플릿 본문 block_slot 불일치 (선언만 됨={missing_b}, 미선언 사용={undeclared_b})"
+            f"Parent template block_slot mismatch (declared_but_unused={missing_b}, undeclared_in_body={undeclared_b})"
         )
 
     return ParentTemplate(
@@ -93,13 +93,13 @@ def parse_parent_template(path: str | Path | None = None) -> ParentTemplate:
 def load_child_slots(path: str | Path) -> dict[str, Any]:
     target = Path(path)
     if not target.is_file():
-        raise SkillBuildError(f"자식 slot 파일이 없습니다: {target}")
+        raise SkillBuildError(f"Child slot file not found: {target}")
     try:
         data = yaml.safe_load(target.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
-        raise SkillBuildError(f"자식 slot YAML 문법 오류({target}): {exc}") from exc
+        raise SkillBuildError(f"Invalid YAML syntax in child slot file ({target}): {exc}") from exc
     if not isinstance(data, dict) or data.get("schema_version") != 1 or isinstance(data.get("schema_version"), bool):
-        raise SkillBuildError(f"자식 slot 파일({target})에는 schema_version: 1 매핑이 필요합니다")
+        raise SkillBuildError(f"Child slot file ({target}) must be a mapping with schema_version: 1")
     return data
 
 
@@ -112,40 +112,40 @@ def build_skill_markdown(
     child = load_child_slots(slots_path)
 
     for key in set(child) - {"schema_version", "parent_id", "parent_version", "slots", "block_slots"}:
-        raise SkillBuildError(f"자식 slot 파일에 알 수 없는 최상위 칸이 있습니다: {key}")
+        raise SkillBuildError(f"Unknown top-level key in child slot file: {key}")
 
     if child.get("parent_id") != parent.template_id:
         raise SkillBuildError(
-            f"부모 템플릿 ID 불일치: 자식={child.get('parent_id')!r}, 부모={parent.template_id!r}"
+            f"Parent template ID mismatch: child={child.get('parent_id')!r}, parent={parent.template_id!r}"
         )
     if child.get("parent_version") != parent.version:
         raise SkillBuildError(
-            f"부모 템플릿 버전 고정(pin) 불일치: 자식={child.get('parent_version')!r}, 부모={parent.version!r}"
+            f"Parent template version pin mismatch: child={child.get('parent_version')!r}, parent={parent.version!r}"
         )
 
     slots = child.get("slots")
     if not isinstance(slots, dict):
-        raise SkillBuildError("자식 slot 파일의 slots는 매핑이어야 합니다")
+        raise SkillBuildError("Child slot file 'slots' must be a mapping")
     block_slots = child.get("block_slots") or {}
     if not isinstance(block_slots, dict):
-        raise SkillBuildError("자식 slot 파일의 block_slots는 매핑이어야 합니다")
+        raise SkillBuildError("Child slot file 'block_slots' must be a mapping")
 
     unknown_inline = sorted(set(slots) - set(parent.required_slots))
     if unknown_inline:
-        raise SkillBuildError(f"부모가 선언하지 않은 slot을 채울 수 없습니다: {unknown_inline}")
+        raise SkillBuildError(f"Cannot populate undeclared slot(s): {unknown_inline}")
     missing_inline = sorted(set(parent.required_slots) - set(slots))
     if missing_inline:
-        raise SkillBuildError(f"필수 slot이 누락되었습니다: {missing_inline}")
+        raise SkillBuildError(f"Missing required slot(s): {missing_inline}")
     for k, v in slots.items():
         if not isinstance(v, str):
-            raise SkillBuildError(f"slot '{k}' 값은 문자열이어야 합니다 (받은 타입: {type(v).__name__})")
+            raise SkillBuildError(f"Slot '{k}' value must be a string (got {type(v).__name__})")
 
     unknown_blocks = sorted(set(block_slots) - set(parent.optional_block_slots))
     if unknown_blocks:
-        raise SkillBuildError(f"부모가 선언하지 않은 block_slot을 채울 수 없습니다: {unknown_blocks}")
+        raise SkillBuildError(f"Cannot populate undeclared block_slot(s): {unknown_blocks}")
     for k, v in block_slots.items():
         if v is not None and not isinstance(v, str):
-            raise SkillBuildError(f"block_slot '{k}' 값은 문자열 또는 null이어야 합니다")
+            raise SkillBuildError(f"block_slot '{k}' value must be a string or null")
 
     def replace_block(match: re.Match[str]) -> str:
         name = match.group(1)
@@ -160,7 +160,7 @@ def build_skill_markdown(
     rendered = _INLINE_SLOT_RE.sub(lambda m: slots[m.group(1)], rendered)
 
     if _ANY_LEFTOVER_RE.search(rendered):
-        raise SkillBuildError("합성 결과에 미해석 slot 자리표 또는 부모 메타 주석이 남았습니다")
+        raise SkillBuildError("Compiled output still contains unresolved slot tokens or parent metadata headers")
     if not rendered.endswith("\n"):
         rendered += "\n"
     return rendered
@@ -169,34 +169,34 @@ def build_skill_markdown(
 def verify_byte_parity(rendered: str, reference_path: str | Path) -> tuple[bool, str]:
     ref_file = Path(reference_path)
     if not ref_file.is_file():
-        raise SkillBuildError(f"대조할 원본 SKILL.md 파일이 없습니다: {ref_file}")
+        raise SkillBuildError(f"Reference SKILL.md file not found: {ref_file}")
     ref_bytes = ref_file.read_bytes()
     out_bytes = rendered.encode("utf-8")
     ref_sha = hashlib.sha256(ref_bytes).hexdigest()
     out_sha = hashlib.sha256(out_bytes).hexdigest()
     if out_bytes == ref_bytes:
-        return True, f"바이트 동치 통과 ({len(out_bytes)} bytes, sha256={out_sha})"
+        return True, f"Byte parity verified ({len(out_bytes)} bytes, sha256={out_sha})"
     ref_lines = ref_bytes.decode("utf-8", errors="replace").splitlines(keepends=True)
     out_lines = rendered.splitlines(keepends=True)
-    diff_msg = f"바이트 불일치: out={len(out_bytes)}B({out_sha[:12]}) != ref={len(ref_bytes)}B({ref_sha[:12]})"
+    diff_msg = f"Byte parity mismatch: out={len(out_bytes)}B({out_sha[:12]}) != ref={len(ref_bytes)}B({ref_sha[:12]})"
     for idx, (ol, rl) in enumerate(zip(out_lines, ref_lines), 1):
         if ol != rl:
-            diff_msg += f" | 첫 차이 {idx}행: out={ol!r} vs ref={rl!r}"
+            diff_msg += f" | first difference at line {idx}: out={ol!r} vs ref={rl!r}"
             break
     else:
-        diff_msg += f" | 줄 수 차이: out={len(out_lines)} vs ref={len(ref_lines)}"
+        diff_msg += f" | line count differs: out={len(out_lines)} vs ref={len(ref_lines)}"
     return False, diff_msg
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="python -m phase_kit.skill_builder",
-        description="부모 SKILL.md 템플릿과 자식 slot YAML을 빌드 타임 합성해 단일 SKILL.md로 내보낸다.",
+        description="Compile a version-pinned parent SKILL.md template and child slot YAML into a single standalone SKILL.md.",
     )
-    ap.add_argument("slots", help="자식 skill_slots.yaml 경로")
-    ap.add_argument("--parent", default=None, help="부모 템플릿 경로(기본: skill_templates/parent_SKILL.md.tmpl)")
-    ap.add_argument("-o", "--output", default=None, help="출력 SKILL.md 경로(생략 시 stdout)")
-    ap.add_argument("--verify-against", dest="verify_against", default=None, help="원본 SKILL.md와 바이트 단위 동치 검사")
+    ap.add_argument("slots", help="Path to child skill_slots.yaml")
+    ap.add_argument("--parent", default=None, help="Path to parent template (default: skill_templates/parent_SKILL.md.tmpl)")
+    ap.add_argument("-o", "--output", default=None, help="Output SKILL.md path (defaults to stdout)")
+    ap.add_argument("--verify-against", dest="verify_against", default=None, help="Verify SHA-256 byte-exact parity against an existing SKILL.md")
     args = ap.parse_args(argv)
     try:
         rendered = build_skill_markdown(args.slots, parent_path=args.parent)
@@ -213,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write(rendered)
         return 0
     except SkillBuildError as exc:
-        sys.stderr.write(f"오류: {exc}\n")
+        sys.stderr.write(f"error: {exc}\n")
         return 1
 
 

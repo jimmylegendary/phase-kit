@@ -3,7 +3,7 @@ name: atlas-lead
 status: active
 role: lead
 runtime: claude
-description: "Atlas 모노레포 리더·통합·공용 문서 담당 세션"
+description: "Atlas monorepo lead, integration, and top-level documentation session"
 session:
   workspace_id: "ws_atlas_lead"
   agent_id: "agent_atlas_lead"
@@ -25,4 +25,4 @@ read_only:
   - docs/00-invariants.md
 evidence_root: /tmp/atlas-lead-evidence
 rules:
-  - "하위 packages/engine/ 및 packages/eval/ 경로는 각 담당 세션이 더 구체적인 write_scope로 소유하므로 리더가 직접 수정하지 않는다."
+  - "Sub-directories packages/engine/ and packages/eval/ are owned by domain sessions via longer write_scope prefixes and must not be edited directly by lead."

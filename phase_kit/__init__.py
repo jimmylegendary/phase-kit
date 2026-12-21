@@ -1,3 +1,3 @@
-"""phase_kit — 프로젝트 무관 멀티 세션·멀티 레포 phase 오케스트레이션 코어."""
+"""phase_kit — Project-agnostic multi-session, multi-repository phase orchestration core."""
 
 __version__ = "0.1.0"

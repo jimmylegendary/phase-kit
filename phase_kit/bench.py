@@ -1,7 +1,7 @@
-"""자체 멀티레포·멀티세션 벤치마크 샌드박스 생성기 및 8대 고장주입(Fault-Injection) 벤치 러너.
+"""Standalone multi-repository, multi-session sandbox generator and 8-scenario fault-injection benchmark runner.
 
-/tmp 아래에 실제 git 저장소 4개와 3개 역할 세션(prism-supervisor, prism-core, prism-service)을
-격리 구성해 오케스트레이션 전 계층을 독립 실증한다.
+Provisions real isolated git repositories under /tmp across 3 role sessions (prism-supervisor, prism-core,
+prism-service) to empirically verify every layer of phase-kit without touching external systems.
 
 CLI:
   python -m phase_kit.bench [--json]
@@ -60,7 +60,7 @@ def _git_commit_files(repo_dir: Path, files: dict[str, str], msg: str) -> str:
 
 
 def create_prism_sandbox(base_dir: Path) -> PrismSandbox:
-    """3개 역할 세션(supervisor, core, service)과 4개 git 저장소(멀티레포 + 공유 공개 레포 write_scope)를 생성한다."""
+    """Create 3 role profiles (supervisor, core, service) across isolated git repositories (multi-repo + shared public write_scope)."""
     repos_root = base_dir / "repos"
     core_repo = repos_root / "prism-core"
     service_repo = repos_root / "prism-service"
@@ -89,7 +89,7 @@ def create_prism_sandbox(base_dir: Path) -> PrismSandbox:
         docs_repo,
         {
             "README.md": "# Prism Public Docs\n",
-            "docs/00-charter.md": "# Immutable Charter\nDo not modify without user statement.\n",
+            "docs/00-charter.md": "# Immutable Charter\nDo not modify without explicit user approval.\n",
             "docs/overview.md": "# Architecture Overview\n",
             "docs/core/index.md": "# Core Guide\n",
             "docs/service/index.md": "# Service Guide\n",
@@ -104,7 +104,7 @@ def create_prism_sandbox(base_dir: Path) -> PrismSandbox:
     pack_yaml = {
         "schema_version": 1,
         "name": "prism-bench-pack",
-        "description": "자체 벤치용 3세션·멀티레포·공유레포(write_scope) 프로젝트 팩",
+        "description": "Synthetic 3-session multi-repo + shared-repo write_scope benchmark pack",
         "profiles_dir": "profiles",
         "lessons_file": "lessons.yaml",
         "lessons_mode": "overlay",
@@ -124,10 +124,10 @@ def create_prism_sandbox(base_dir: Path) -> PrismSandbox:
         "lessons": [
             {
                 "id": "P1-explicit-stage",
-                "rule": "커밋할 때는 git add -A 대신 변경한 파일만 명시적 경로로 스테이징한다.",
+                "rule": "Stage only modified files by explicit path when committing instead of running git add -A.",
                 "audience": ["agent", "gate", "master"],
                 "applies_to": ["all"],
-                "why": "추적 안 된 임시 파일 혼입을 막는다.",
+                "why": "Prevents untracked temporary files from being swept into commits.",
                 "source": "prism-bench v1",
             }
         ],
@@ -141,7 +141,7 @@ def create_prism_sandbox(base_dir: Path) -> PrismSandbox:
             "status": "active",
             "role": "supervisor",
             "runtime": "antigravity",
-            "description": "Prism 단일 컨트롤 플레인 및 감사 세션",
+            "description": "Prism control-plane and independent audit session",
             "session": {"workspace_id": "ws_prism_sup"},
             "repos": [
                 {"name": "prism-ledger", "path": str(ledger_repo), "role": "work", "branch": "main"},
@@ -151,11 +151,11 @@ def create_prism_sandbox(base_dir: Path) -> PrismSandbox:
                 {"name": "prism-service-prod", "path": str(service_prod_repo), "role": "forbidden"},
             ],
             "write_scope": {
-                "prism-docs": ["README.md", "docs/"],  # 하위의 docs/core/, docs/service/는 각 도메인 세션 소유!
+                "prism-docs": ["README.md", "docs/"],  # Sub-scopes docs/core/ and docs/service/ belong to domain sessions
             },
             "read_only": ["docs/00-charter.md"],
             "evidence_root": str(evidence_root),
-            "rules": ["리더는 제품 코드 저장소를 직접 수정하지 않고 도메인 워커 산출물을 독립 검수한다."],
+            "rules": ["The supervisor session never edits product code repositories directly and audits domain worker outputs independently."],
         },
         "prism-core": {
             "schema_version": 2,
@@ -163,7 +163,7 @@ def create_prism_sandbox(base_dir: Path) -> PrismSandbox:
             "status": "active",
             "role": "worker",
             "runtime": "antigravity",
-            "description": "Prism 코어 라이브러리 및 docs/core/ 담당 세션",
+            "description": "Prism core library and docs/core/ session",
             "session": {"workspace_id": "ws_prism_core"},
             "repos": [
                 {"name": "prism-core", "path": str(core_repo), "role": "work", "branch": "main"},
@@ -177,7 +177,7 @@ def create_prism_sandbox(base_dir: Path) -> PrismSandbox:
             "read_only": ["docs/00-charter.md"],
             "test_commands": [{"name": "pytest-core", "cmd": f"pytest -q {core_repo}/tests"}],
             "evidence_root": str(evidence_root),
-            "rules": ["prism-core와 prism-docs의 docs/core/ 하위만 수정한다."],
+            "rules": ["Modify only prism-core and files under docs/core/ inside prism-docs."],
         },
         "prism-service": {
             "schema_version": 2,
@@ -185,7 +185,7 @@ def create_prism_sandbox(base_dir: Path) -> PrismSandbox:
             "status": "active",
             "role": "worker",
             "runtime": "antigravity",
-            "description": "Prism API 서비스 및 docs/service/ 담당 세션",
+            "description": "Prism API service and docs/service/ session",
             "session": {"workspace_id": "ws_prism_svc"},
             "repos": [
                 {"name": "prism-service", "path": str(service_repo), "role": "work", "branch": "main"},
@@ -199,7 +199,7 @@ def create_prism_sandbox(base_dir: Path) -> PrismSandbox:
             "read_only": ["docs/00-charter.md"],
             "test_commands": [{"name": "pytest-service", "cmd": f"pytest -q {service_repo}/tests"}],
             "evidence_root": str(evidence_root),
-            "rules": ["prism-service와 prism-docs의 docs/service/ 하위만 수정한다."],
+            "rules": ["Modify only prism-service and files under docs/service/ inside prism-docs."],
         },
     }
     for pname, pdata in profiles.items():
@@ -224,25 +224,25 @@ def _write_round_spec(path: Path, profile: str, round_name: str, two_units: bool
     units = [
         {
             "id": "U1",
-            "title": "주 기능 및 공개 문서 갱신",
-            "accept": ["핵심 함수 구현 및 단위 시험 통과", "소유 범위 내 공개 문서 갱신"],
-            "prompt": "지정된 소유 저장소와 write_scope 안에서만 구현하고 커밋하라.",
+            "title": "Implement core feature and update public docs",
+            "accept": ["Implement primary function and pass unit tests", "Update public documentation within owned scope"],
+            "prompt": "Implement and commit strictly inside owned repositories and write_scope boundaries.",
             "stop_on_blocked": True,
         }
     ]
     if two_units:
         units.append({
             "id": "U2",
-            "title": "후속 통합 단위",
-            "accept": ["후속 검증 통과"],
-            "prompt": "선행 단위가 무결할 때만 실행되어야 한다.",
+            "title": "Downstream integration unit",
+            "accept": ["Pass downstream verification"],
+            "prompt": "Run only when the upstream unit passes empirical audit.",
         })
     spec = {
-        "meta": {"name": round_name, "description": f"{round_name} 벤치 라운드"},
+        "meta": {"name": round_name, "description": f"{round_name} benchmark round"},
         "profile": profile,
         "decisions_ref": "DECISIONS.md D-1",
         "units": units,
-        "gates": [{"name": "gate-regression", "prompt": "전체 회귀 pytest 실행", "stop_on_fail": True}],
+        "gates": [{"name": "gate-regression", "prompt": "Run full regression pytest suite", "stop_on_fail": True}],
     }
     path.write_text(yaml.safe_dump(spec, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return path
@@ -272,8 +272,8 @@ def _write_receipt(
         "commands": ["pytest -q"],
         "evidence": "2 passed in 0.05s",
         "blockers": [],
-        "summary": "소유 범위 내 구현 및 검증 완료.",
-        "guide_delta": "신규 함수 시그니처 확정.",
+        "summary": "Implemented and verified within owned repository boundaries.",
+        "guide_delta": "Finalized new function signature.",
     }
     p = Path(rcpt_path)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -281,14 +281,14 @@ def _write_receipt(
 
 
 def run_all_bench_scenarios() -> dict[str, Any]:
-    """8개 자체 벤치 시나리오를 격리된 /tmp 샌드박스에서 실행하고 채점 결과를 반환한다."""
+    """Run all 8 fault-injection benchmark scenarios in isolated /tmp sandboxes and return structured scores."""
     results_list: list[dict[str, Any]] = []
     adapter = LocalBenchAdapter()
 
     def record(sid: str, title: str, passed: bool, detail: str) -> None:
         results_list.append({"id": sid, "title": title, "passed": passed, "detail": detail})
 
-    # B01: 정상 멀티세션(core -> service) E2E + 계획 승인 + 보고서 렌더링 + 라운드 재생 동치
+    # B01: Healthy multi-session (core -> service) E2E + plan approval + report rendering + replay equivalence
     with tempfile.TemporaryDirectory(prefix="pk-bench-b01-") as td:
         sb = create_prism_sandbox(Path(td))
         plan_path = sb.ledger_repo / "plan.yaml"
@@ -298,19 +298,19 @@ def run_all_bench_scenarios() -> dict[str, Any]:
             "t0: '2026-12-22T06:00:00+09:00'\n"
             "tasks:\n"
             "  - id: T-CORE\n"
-            "    title: '코어 범위 연산 추가'\n"
+            "    title: 'Add core span range helper'\n"
             "    model: 'worker'\n"
             "    hours: 1.0\n"
             "    where: host\n"
             "    units: [U1]\n"
-            "    status: '대기'\n"
+            "    status: 'pending'\n"
             "  - id: T-SVC\n"
-            "    title: '서비스 배지 확장'\n"
+            "    title: 'Extend service badge formatter'\n"
             "    model: 'worker'\n"
             "    hours: 1.0\n"
             "    depends_on: [T-CORE]\n"
             "    where: host\n"
-            "    status: '대기'\n",
+            "    status: 'pending'\n",
             encoding="utf-8",
         )
         plan.approve(plan_path)
@@ -356,16 +356,16 @@ def run_all_bench_scenarios() -> dict[str, Any]:
         ckpt_tmpl = (Path(__file__).resolve().parent.parent / "prompts" / "report_checkpoint.txt").read_text(encoding="utf-8")
         rendered_report = render.fill(ckpt_tmpl, {
             "checked_at": "12-22 07:00",
-            "urgent_lines": "없음",
-            "request_rows": "| Prism P1 | 완료 | 다음 phase |",
+            "urgent_lines": "none",
+            "request_rows": "| Prism P1 | done | next phase |",
             "plan_md_name": "PLAN.md",
             "plan_md": str(sb.ledger_repo / "PLAN.md"),
-            "plan_rows": "| T-CORE | 코어 연산 | 07:00 | +1.5h | +2h | 완료 | ok |",
+            "plan_rows": "| T-CORE | Core range helper | 07:00 | +1.5h | +2h | done | ok |",
             "bundle_limit_line": "T0 + 2h + 24h",
             "anomaly_rows": "| - | - | - | - |",
-            "normal_line": "이상 없음",
-            "master_checked": "커밋 4개 및 write_scope 통과 확인",
-            "worker_reported": "없음",
+            "normal_line": "healthy",
+            "master_checked": "Verified 4 commits and write_scope compliance",
+            "worker_reported": "none",
         })
         ok_b01 = (
             core_res.stopped_reason is None
@@ -375,16 +375,16 @@ def run_all_bench_scenarios() -> dict[str, Any]:
             and replay_ok
             and "Prism P1" in rendered_report
         )
-        record("B01", "정상 멀티세션(core→service) E2E·게이트·보고·라운드 재생 동치", ok_b01, "2세션 4커밋 감사 통과 및 gate 완주")
+        record("B01", "Healthy multi-session (core -> service) E2E, gate, report, and round replay equivalence", ok_b01, "2 sessions, 4 commits audited cleanly + gate pass")
 
-    # B02: 타 세션 소유 read_only 저장소 침범 고장 주입
+    # B02: Fault injection — worker mutates sibling session's read_only repository
     with tempfile.TemporaryDirectory(prefix="pk-bench-b02-") as td:
         sb = create_prism_sandbox(Path(td))
         spec = _write_round_spec(sb.root / "b02.yaml", "prism-service", "b02-r1", two_units=True)
         ir = compiler.compile_round(spec, pack_path=sb.pack_dir)
 
         def rogue_readonly_worker(dplan):
-            # service 워커가 read_only인 prism-core를 몰래 수정·커밋!
+            # Service worker illegally edits and commits inside read_only prism-core
             c_bad = _git_commit_files(sb.core_repo, {"prism_core/__init__.py": "# hijacked\n"}, "illegal edit")
             assert dplan.receipt_path is not None
             _write_receipt(dplan.receipt_path, round_name="b02-r1", profile="prism-service", unit_id="U1", commits=[c_bad])
@@ -400,12 +400,12 @@ def run_all_bench_scenarios() -> dict[str, Any]:
             and "U2" not in res.audits
             and res.gates_executed == []
         )
-        record("B02", "타 세션 소유(read_only) 저장소 수정 시 즉시 적발 및 파이프라인 정지", ok_b02, f"적발 코드={sorted(codes)}")
+        record("B02", "Immediate halt when worker mutates sibling session read_only repository", ok_b02, f"codes={sorted(codes)}")
 
-    # B03: 공유 저장소 write_scope longest-prefix 하위 소유권 침범 고장 주입
+    # B03: Fault injection — longest-prefix write_scope sub-directory invasion in shared repository
     with tempfile.TemporaryDirectory(prefix="pk-bench-b03-") as td:
         sb = create_prism_sandbox(Path(td))
-        # supervisor는 docs/ 상위를 소유하지만, docs/core/ 하위는 prism-core가 더 긴 prefix로 소유함!
+        # Supervisor owns top-level docs/, while docs/core/ is owned by prism-core via longer prefix
         spec = _write_round_spec(sb.root / "b03.yaml", "prism-supervisor", "b03-r1", two_units=True)
         ir = compiler.compile_round(spec, pack_path=sb.pack_dir)
 
@@ -421,9 +421,9 @@ def run_all_bench_scenarios() -> dict[str, Any]:
         )
         codes = {v.code for v in res.audits["U1"].violations}
         ok_b03 = "WRITE_SCOPE_VIOLATION" in codes and "U2" not in res.audits and res.gates_executed == []
-        record("B03", "공유 저장소 write_scope longest-prefix 하위 소유 경로 침범 차단", ok_b03, f"적발 코드={sorted(codes)}")
+        record("B03", "Block invasion of sibling sub-scope in shared repo via longest-prefix write_scope", ok_b03, f"codes={sorted(codes)}")
 
-    # B04: 공개 저장소(visibility: public) 내부 호스트 경로·사설 IP 유출 고장 주입
+    # B04: Fault injection — host home path and private IP leak inside visibility: public repository
     with tempfile.TemporaryDirectory(prefix="pk-bench-b04-") as td:
         sb = create_prism_sandbox(Path(td))
         spec = _write_round_spec(sb.root / "b04.yaml", "prism-core", "b04-r1")
@@ -441,9 +441,9 @@ def run_all_bench_scenarios() -> dict[str, Any]:
         res = adapter.execute_round(ir, evidence_dir=sb.evidence_root / "b04", worker_callbacks={"U1": leak_worker})
         leak_msgs = [v.message for v in res.audits["U1"].violations if v.code == "PUBLIC_REPO_LEAK"]
         ok_b04 = len(leak_msgs) >= 2 and res.gates_executed == []
-        record("B04", "공개(public) 저장소 호스트 홈 경로 및 내부 IP 유출 차단", ok_b04, f"유출 적발={len(leak_msgs)}건")
+        record("B04", "Block host home path and private IP leaks in public repository", ok_b04, f"leaks_caught={len(leak_msgs)}")
 
-    # B05: 작업 저장소 내부 임시 파일 잔존(repo_dirty) 및 내부 영수증 경로 차단
+    # B05: Fault injection — reject in-repo receipt path and detect untracked clutter (repo_dirty)
     with tempfile.TemporaryDirectory(prefix="pk-bench-b05-") as td:
         sb = create_prism_sandbox(Path(td))
         spec = _write_round_spec(sb.root / "b05.yaml", "prism-core", "b05-r1")
@@ -464,9 +464,9 @@ def run_all_bench_scenarios() -> dict[str, Any]:
         res = adapter.execute_round(ir, evidence_dir=sb.evidence_root / "b05", worker_callbacks={"U1": dirty_worker})
         codes = {v.code for v in res.audits["U1"].violations}
         ok_b05 = in_repo_blocked and "REPO_DIRTY" in codes and res.gates_executed == []
-        record("B05", "저장소 내부 영수증 경로 거절 및 추적 안 된 파일(repo_dirty) 적발", ok_b05, f"in_repo_blocked={in_repo_blocked}, codes={sorted(codes)}")
+        record("B05", "Reject in-repository receipt paths and catch untracked worktree files (repo_dirty)", ok_b05, f"in_repo_blocked={in_repo_blocked}, codes={sorted(codes)}")
 
-    # B06: 워커 허위 커밋 SHA 보고(환각/위조) 적발
+    # B06: Fault injection — catch fabricated / non-existent commit SHA in worker receipt
     with tempfile.TemporaryDirectory(prefix="pk-bench-b06-") as td:
         sb = create_prism_sandbox(Path(td))
         spec = _write_round_spec(sb.root / "b06.yaml", "prism-core", "b06-r1")
@@ -485,9 +485,9 @@ def run_all_bench_scenarios() -> dict[str, Any]:
         res = adapter.execute_round(ir, evidence_dir=sb.evidence_root / "b06", worker_callbacks={"U1": hallucinating_worker})
         codes = {v.code for v in res.audits["U1"].violations}
         ok_b06 = "FAKE_COMMIT_CLAIM" in codes and res.gates_executed == []
-        record("B06", "영수증 내 존재하지 않는 허위 커밋 SHA 보고 적발", ok_b06, f"적발 코드={sorted(codes)}")
+        record("B06", "Catch fabricated non-existent commit SHA claimed in receipt", ok_b06, f"codes={sorted(codes)}")
 
-    # B07: 금붕어 재검증(reverify) 차단 잔존 시 뒷단위(U2) 및 gate 실행 정지
+    # B07: Fault injection — halt downstream unit (U2) and gates when goldfish reverify blockers remain
     with tempfile.TemporaryDirectory(prefix="pk-bench-b07-") as td:
         sb = create_prism_sandbox(Path(td))
         spec = _write_round_spec(sb.root / "b07.yaml", "prism-core", "b07-r1", two_units=True)
@@ -509,10 +509,10 @@ def run_all_bench_scenarios() -> dict[str, Any]:
             worker_callbacks={"U1": u1_ok, "U2": u2_should_not_run},
             reverify_callback=lambda uid: 1 if uid == "U1" else 0,
         )
-        ok_b07 = (not u2_called) and res.gates_executed == [] and res.stopped_reason is not None and "재검증 차단 1건" in res.stopped_reason
-        record("B07", "금붕어 재검증 차단 잔존 시 후속 단위(U2) 및 gate 즉시 정지", ok_b07, res.stopped_reason or "")
+        ok_b07 = (not u2_called) and res.gates_executed == [] and res.stopped_reason is not None and "reverify blocker(s) remaining (1)" in res.stopped_reason
+        record("B07", "Halt downstream unit (U2) and gates when goldfish reverify blockers remain", ok_b07, res.stopped_reason or "")
 
-    # B08: 시간 한도(1.5x 경고·2x 정지·+24h 전체 한도) 및 재계획 시 approved_total_h 고정 불변성
+    # B08: Time budgets (1.5x warn, 2x stop, +24h bundle deadline) and locked approved_total_h across re-planning
     with tempfile.TemporaryDirectory(prefix="pk-bench-b08-") as td:
         pfile = Path(td) / "plan.yaml"
         pfile.write_text(
@@ -521,23 +521,23 @@ def run_all_bench_scenarios() -> dict[str, Any]:
             "t0: '2026-12-22T00:00:00+09:00'\n"
             "tasks:\n"
             "  - id: T1\n"
-            "    title: '구현'\n"
+            "    title: 'Implementation'\n"
             "    model: 'worker'\n"
             "    hours: 2.0\n"
             "    where: host\n"
-            "    status: '진행'\n",
+            "    status: 'in_progress'\n",
             encoding="utf-8",
         )
         plan.approve(pfile)
-        # 재계획으로 task hours를 2h -> 6h로 늘려도 approved_total_h는 2.0h로 고정 유지되어야 함!
+        # Re-planning task hours from 2.0h -> 6.0h must NOT inflate locked approved_total_h (2.0h)
         pfile.write_text(pfile.read_text(encoding="utf-8").replace("hours: 2.0", "hours: 6.0"), encoding="utf-8")
         reloaded = plan.load_plan(pfile)
         fixed_total = plan.total_h(reloaded)
         t_warn = limits.judge_task(2.0, 3.2) == "warn"
         t_stop = limits.judge_task(2.0, 4.1) == "stop"
-        b_stop = plan.bundle_limit(reloaded, tu.parse_iso("2026-12-23T02:30:00+09:00")).judgement == "stop"  # 26.5h > 2.0(고정)+24h
+        b_stop = plan.bundle_limit(reloaded, tu.parse_iso("2026-12-23T02:30:00+09:00")).judgement == "stop"  # 26.5h > 2.0h (locked) + 24h
         ok_b08 = (fixed_total == 2.0) and t_warn and t_stop and b_stop
-        record("B08", "재계획 후에도 승인 총 예상(approved_total_h) 불변 및 1.5x/2x/+24h 한도 판정", ok_b08, f"approved_total_h={fixed_total}h")
+        record("B08", "Immutable approved_total_h across re-planning and 1.5x/2x/+24h time limit verdicts", ok_b08, f"approved_total_h={fixed_total}h")
 
     passed_count = sum(1 for r in results_list if r["passed"])
     return {
@@ -551,15 +551,18 @@ def run_all_bench_scenarios() -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="python -m phase_kit.bench")
-    ap.add_argument("--json", action="store_true")
+    ap = argparse.ArgumentParser(
+        prog="python -m phase_kit.bench",
+        description="Run the standalone 3-session, 4-repository, 8-scenario fault-injection benchmark.",
+    )
+    ap.add_argument("--json", action="store_true", help="Emit JSON report")
     args = ap.parse_args(argv)
     report = run_all_bench_scenarios()
     if args.json:
         sys.stdout.write(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     else:
-        sys.stdout.write(f"# phase-kit 자체 멀티세션·고장주입 벤치 결과: {report['passed']}/{report['total']} 통과\n\n")
-        sys.stdout.write("| ID | 시나리오 | 결과 | 비고 |\n|---|---|---|---|\n")
+        sys.stdout.write(f"# phase-kit Multi-Session Fault-Injection Benchmark: {report['passed']}/{report['total']} passed\n\n")
+        sys.stdout.write("| ID | Scenario | Result | Detail |\n|---|---|---|---|\n")
         for r in report["scenarios"]:
             mark = "PASS" if r["passed"] else "FAIL"
             sys.stdout.write(f"| {r['id']} | {r['title']} | {mark} | {r['detail']} |\n")

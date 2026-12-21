@@ -1,4 +1,4 @@
-"""코어 도구(policy, limits, plan, render, status, results) 및 5종 실행자 어댑터 단위 시험."""
+"""Unit tests for core tools (policy, limits, plan, render, status, results) and all 5 executor adapters."""
 from __future__ import annotations
 
 import json
@@ -48,24 +48,24 @@ def test_policy_pack_drives_limits_and_custom_policy_swaps_cleanly(tmp_path):
 def test_plan_lifecycle_check_approve_set_status_and_write_table(tmp_path):
     plan_yaml = tmp_path / "plan.yaml"
     plan_yaml.write_text(
-        "# 상단 주석 보존 확인\n"
+        "# Preserve top-of-file header comment\n"
         "schema_version: 1\n"
-        "bundle: 'P1 코어 분리'\n"
+        "bundle: 'P1 Core Separation'\n"
         "t0: '2026-01-15T06:00:00+09:00'\n"
         "tasks:\n"
         "  - id: T1\n"
-        "    title: '스키마 구현'\n"
+        "    title: 'Implement schema'\n"
         "    model: 'sonnet'\n"
         "    hours: 1.5\n"
         "    where: host\n"
-        "    status: '대기'  # 행 끝 주석 보존\n"
+        "    status: 'pending'  # Preserve inline comment\n"
         "  - id: T2\n"
-        "    title: '어댑터 검증'\n"
+        "    title: 'Verify adapters'\n"
         "    model: 'opus'\n"
         "    hours: 2.0\n"
         "    depends_on: [T1]\n"
         "    where: host\n"
-        "    status: '대기'\n",
+        "    status: 'pending'\n",
         encoding="utf-8",
     )
     changed, approved_h, mk = plan.approve(plan_yaml)
@@ -74,32 +74,32 @@ def test_plan_lifecycle_check_approve_set_status_and_write_table(tmp_path):
     plan.set_status(
         plan_yaml,
         "T1",
-        "완료",
+        "done",
         started="2026-01-15T06:00:00+09:00",
         finished="2026-01-15T07:10:00+09:00",
     )
     updated_text = plan_yaml.read_text(encoding="utf-8")
-    assert "# 상단 주석 보존 확인" in updated_text
-    assert "# 행 끝 주석 보존" in updated_text
+    assert "# Preserve top-of-file header comment" in updated_text
+    assert "# Preserve inline comment" in updated_text
 
     md_path = tmp_path / "PLAN.md"
-    md_path.write_text(f"# 계획서\n{plan.TABLE_BEGIN}\n옛 표\n{plan.TABLE_END}\n꼬리글\n", encoding="utf-8")
+    md_path.write_text(f"# Phase Plan\n{plan.TABLE_BEGIN}\nold table\n{plan.TABLE_END}\nFooter section\n", encoding="utf-8")
     table = plan.write_table(plan_yaml, md_path)
-    assert "3.5h(승인 고정)" in table
-    assert "꼬리글" in md_path.read_text(encoding="utf-8")
+    assert "3.5h (locked)" in table
+    assert "Footer section" in md_path.read_text(encoding="utf-8")
 
 
 def test_render_status_and_results_tools(tmp_path):
-    out = render.fill("보고: {{title}} ({{count}}건)", {"title": "정상", "count": 2})
-    assert out == "보고: 정상 (2건)"
-    with pytest.raises(render.TemplateError, match="빠진 값"):
+    out = render.fill("Report: {{title}} ({{count}} items)", {"title": "healthy", "count": 2})
+    assert out == "Report: healthy (2 items)"
+    with pytest.raises(render.TemplateError, match="Missing placeholder values"):
         render.fill("{{missing}}", {})
 
     run_dir = tmp_path / "wf_run_1"
     run_dir.mkdir()
     (run_dir / "journal.jsonl").write_text(
         json.dumps({"type": "started", "key": "k1", "agentId": "a1", "label": "reverify:U1", "phase": "Build"}) + "\n"
-        + json.dumps({"type": "result", "key": "k1", "agentId": "a1", "result": {"refuted": True, "blocking": ["미수리 결함"], "decision_request": [], "unverified": []}}) + "\n",
+        + json.dumps({"type": "result", "key": "k1", "agentId": "a1", "result": {"refuted": True, "blocking": ["unrepaired defect"], "decision_request": [], "unverified": []}}) + "\n",
         encoding="utf-8",
     )
     (run_dir / "agent-a1.jsonl").write_text(
@@ -140,7 +140,7 @@ def test_all_five_executor_adapters_and_round_replay_comparison(tmp_path):
             "name": "svc",
             "status": "active",
             "runtime": "antigravity",
-            "description": "서비스 프로필",
+            "description": "Service profile",
             "session": {"workspace_id": "ws_svc_1"},
             "repos": [{"name": "svc-repo", "path": "/tmp/svc-repo", "role": "work", "branch": "main"}],
             "evidence_root": "/tmp/svc-ev",
@@ -165,10 +165,10 @@ def test_all_five_executor_adapters_and_round_replay_comparison(tmp_path):
     spec_file = tmp_path / "round.yaml"
     spec_file.write_text(
         yaml.safe_dump({
-            "meta": {"name": "svc-r1", "description": "어댑터 공통 시험"},
+            "meta": {"name": "svc-r1", "description": "Common adapter verification"},
             "profile": "svc",
-            "units": [{"id": "U1", "title": "기능 추가", "accept": ["통과 1"], "prompt": "Date 문자열도 안전하게 이스케이프."}],
-            "gates": [{"name": "g-main", "prompt": "pytest 실행", "stop_on_fail": True}],
+            "units": [{"id": "U1", "title": "Add feature", "accept": ["Pass check 1"], "prompt": "Safely escape Date literals too."}],
+            "gates": [{"name": "g-main", "prompt": "Run pytest", "stop_on_fail": True}],
         }, allow_unicode=True),
         encoding="utf-8",
     )
@@ -186,7 +186,7 @@ def test_all_five_executor_adapters_and_round_replay_comparison(tmp_path):
     )
     assert manifest["schema"] == "svc-standing-round/v1"
     assert manifest["control_script"] == "/tmp/fake-control.mjs"
-    with pytest.raises(ValueError, match="미승인 상시 워커"):
+    with pytest.raises(ValueError, match="Unapproved standing worker ID"):
         sw_adapter.compile_manifest(
             ir,
             {"workers": [{"worker_id": "unapproved-worker", "model": "model-worker-a"}]},
@@ -196,24 +196,24 @@ def test_all_five_executor_adapters_and_round_replay_comparison(tmp_path):
     wf_plan = get_adapter("workflow-js").prepare_unit(ir, "U1")
     assert check_js_source(wf_plan.prompt) == []
     bad_js = wf_plan.prompt + "\nconst t = Date.now()\n"
-    assert any("시각 함수" in e for e in check_js_source(bad_js))
+    assert any("forbidden wall-clock function" in e for e in check_js_source(bad_js))
 
     hb_plan = get_adapter("harness-bundle").prepare_unit(ir, "U1")
     hb_payload = json.loads(hb_plan.prompt)
     assert hb_payload["bundle"]["schema"] == "phase-kit-round-bundle/v1"
 
-    r_base = [NormalizedReceipt("svc-r1", "svc", "U1", "done", ["a.py"], ["1111111"], [{"item": "(1)", "status": "done", "evidence": "ok"}], [], "ok", [], "요약", adapter="managed-worker")]
-    r_same = [NormalizedReceipt("svc-r1", "svc", "U1", "done", ["a.py"], ["2222222"], [{"item": "(1)", "status": "done", "evidence": "ok"}], [], "ok", [], "요약", adapter="harness-bundle")]
-    r_diff = [NormalizedReceipt("svc-r1", "svc", "U1", "partial", ["a.py"], [], [{"item": "(1)", "status": "partial", "evidence": "wip"}], [], "wip", [], "요약", adapter="harness-bundle")]
+    r_base = [NormalizedReceipt("svc-r1", "svc", "U1", "done", ["a.py"], ["1111111"], [{"item": "(1)", "status": "done", "evidence": "ok"}], [], "ok", [], "summary", adapter="managed-worker")]
+    r_same = [NormalizedReceipt("svc-r1", "svc", "U1", "done", ["a.py"], ["2222222"], [{"item": "(1)", "status": "done", "evidence": "ok"}], [], "ok", [], "summary", adapter="harness-bundle")]
+    r_diff = [NormalizedReceipt("svc-r1", "svc", "U1", "partial", ["a.py"], [], [{"item": "(1)", "status": "partial", "evidence": "wip"}], [], "wip", [], "summary", adapter="harness-bundle")]
 
     assert compare_recorded_round(r_base, r_same).equivalent is True
     cmp_bad = compare_recorded_round(r_base, r_diff)
-    assert cmp_bad.equivalent is False and any("verdict 불일치" in m for m in cmp_bad.mismatches)
+    assert cmp_bad.equivalent is False and any("verdict mismatch" in m for m in cmp_bad.mismatches)
 
     dict_rcpt = NormalizedReceipt.from_dict({
         "round": "svc-r1", "profile": "svc", "unit_id": "U1", "verdict": "done",
         "files": ["a.py"], "commits": ["3333333"],
-        "req_map": {"(1)": {"item": "통과 1", "status": "done", "evidence": "2 passed"}},
-        "commands": [], "evidence": "ok", "blockers": [], "summary": "요약",
+        "req_map": {"(1)": {"item": "Pass check 1", "status": "done", "evidence": "2 passed"}},
+        "commands": [], "evidence": "ok", "blockers": [], "summary": "summary",
     }, adapter="managed-worker")
     assert compare_recorded_round(r_base, [dict_rcpt]).equivalent is True

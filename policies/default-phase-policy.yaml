@@ -1,10 +1,11 @@
-# policies/default-phase-policy.yaml — 기본 phase 정책 pack v1
-# phase 규칙(점진적 해상도, 시간 한도 1.5x/2x/+24h, 금붕어 4분류 검토, 재검증 차단 정지, 5대 트리거)을
-# 핵심 코드 하드코딩이 아닌 정책 데이터로 정의한다(외부 실행 하니스 연결 시 정책 팩 단위로 교체·대조 가능).
+# policies/default-phase-policy.yaml — Default phase policy pack v1
+# Defines phase execution rules (progressive resolution, 1.5x/2x/+24h time limits,
+# 4-bucket goldfish pre-review, halt on unresolved reverify blockers, and 5 evolution triggers)
+# as declarative policy data rather than hardcoded engine constants.
 schema_version: 1
 name: default-phase-policy
 version: "1.0.0"
-description: "점진적 해상도, 2단 task 한도(1.5x/+30m 경고, 2x/+1h 정지) 및 전체 한도(승인 총 예상 + 24h), 금붕어 사전 검토·검증, 5대 트리거 조건부 갱신 정책"
+description: "Progressive resolution, two-tier task limits (1.5x/+30m warn, 2x/+1h stop), immutable phase deadline (approved total + 24h), zero-context goldfish pre-review & verification, and 5-trigger conditional evolution policy"
 
 progressive_resolution:
   require_demo_scenario: true
@@ -24,17 +25,17 @@ goldfish_review:
   prereview_max_findings: 15
   prereview_categories:
     - id: A
-      name: 막힘
-      description: "지시대로 실행하면 막히는 사실(없는 경로·옵션·마커, 소유권 충돌, 잠금 교착, 포트·자원 충돌)"
+      name: Blocker
+      description: "Execution will fail or violate boundaries as written (missing paths/flags/markers, ownership conflict, lock deadlock, port/resource collision)"
     - id: B
-      name: 애매함
-      description: "워커가 다르게 해석할 문장, 성공·실패 판정 경계가 모호한 곳"
+      name: Ambiguity
+      description: "Instructions workers could interpret differently, or unclear pass/fail boundaries"
     - id: C
-      name: 위험·시간 낭비
-      description: "같은 무거운 시험 중복 실행, 호스트 부하·저장소 오염(repo_dirty) 위험"
+      name: Risk & Waste
+      description: "Redundant heavy test runs, host load pressure, or repository pollution (repo_dirty) risk"
     - id: D
-      name: 사소함·빠진 확인
-      description: "gate나 리더 직접 대조에서 추가로 확인할 항목"
+      name: Minor & Missing Check
+      description: "Additional checks worth verifying during the end-of-round gate or lead audit"
   verify_buckets:
     - blocking
     - decision_request
@@ -47,12 +48,12 @@ goldfish_review:
 
 evolution_triggers:
   - id: T1
-    title: "사용자 교정 또는 반려"
+    title: "User correction or rejection"
   - id: T2
-    title: "사후 발견된 측정·검증 사각지대"
+    title: "Post-hoc measurement or verification blind spot"
   - id: T3
-    title: "한도 초과 또는 재작업"
+    title: "Budget overrun or unit rework"
   - id: T4
-    title: "스킬에 없어 즉석 판단한 반복 절차"
+    title: "Recurring improvised procedure missing from skill"
   - id: T5
-    title: "운영 사실 변경"
+    title: "Canonical operational fact change"

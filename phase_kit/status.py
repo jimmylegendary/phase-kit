@@ -1,4 +1,4 @@
-"""워크플로·실행 기록 판독 및 task/묶음 시간 한도·재검증 차단 판정 도구."""
+"""Workflow/run journal inspector and task/bundle limit + reverify blocker evaluator CLI."""
 from __future__ import annotations
 
 import glob
@@ -31,7 +31,7 @@ DEFAULT_RUN_ROOTS = ("~/.claude", "~/.claude-accounts/*")
 
 
 class InputError(Exception):
-    """입력 오류(종료 코드 3)."""
+    """Raised on invalid CLI inputs or missing run directories (exit code 3)."""
 
 
 @dataclass
@@ -434,14 +434,14 @@ def find_run(spec: str, base_dir: Path | None = None) -> Path:
         if _looks_like_run_dir(cand):
             return cand
     if os.sep in spec or spec.startswith(("~", ".")):
-        raise InputError(f"run 기록 폴더를 찾을 수 없습니다: {spec} (찾아본 곳: {', '.join(str(t) for t in tried)})")
+        raise InputError(f"Run directory not found: {spec} (searched: {', '.join(str(t) for t in tried)})")
     roots = run_roots()
     matches: list[Path] = []
     for root in roots:
         pattern = os.path.join(os.path.expanduser(root), "projects", "*", "*", "subagents", "workflows", spec)
         matches.extend(Path(m) for m in glob.glob(pattern) if _looks_like_run_dir(Path(m)))
     if not matches:
-        raise InputError(f"run id '{spec}'를 찾을 수 없습니다 (찾은 뿌리: {', '.join(roots)})")
+        raise InputError(f"Run ID '{spec}' not found (searched roots: {', '.join(roots)})")
     matches.sort(key=lambda p: ((p / "journal.jsonl").stat().st_mtime if (p / "journal.jsonl").exists() else 0), reverse=True)
     return matches[0]
 
@@ -516,19 +516,19 @@ def collect_anomalies(runs: list[Run], now: datetime, stale_min: float) -> list[
         for a in current:
             marker = next((m for m in a.markers if m.kind == a.state), None)
             if a.state == "interrupted" and marker:
-                out.append(f"{prefix}중단 표시: {a.label} — \"{marker.text}\" ({_hhmm(marker.at)})")
+                out.append(f"{prefix}interrupted: {a.label} — \"{marker.text}\" ({_hhmm(marker.at)})")
             elif a.state == "limit" and marker:
-                reset = f" — 재설정: {marker.reset}" if marker.reset else ""
-                out.append(f"{prefix}한도 도달: {a.label} — \"{marker.text}\" ({_hhmm(marker.at)}){reset}")
+                reset = f" — reset: {marker.reset}" if marker.reset else ""
+                out.append(f"{prefix}limit reached: {a.label} — \"{marker.text}\" ({_hhmm(marker.at)}){reset}")
             elif a.state == "stale":
                 idle = (now - a.end).total_seconds() / 60.0 if a.end else 0.0
-                out.append(f"{prefix}기록 멈춤(stale): {a.label} — 결과 없이 마지막 기록 {_hhmm(a.end)} 뒤 {idle:.0f}분째 조용합니다 (기준 {stale_min:g}분)")
+                out.append(f"{prefix}stale heartbeat: {a.label} — silent for {idle:.0f}m since {_hhmm(a.end)} without result (threshold {stale_min:g}m)")
             elif a.state == "no_result" and a.failed:
-                out.append(f"{prefix}결과 없음(no_result): {a.label} — journal에 실패(failed)로 적혔고 구조화 결과가 없습니다")
+                out.append(f"{prefix}no_result: {a.label} — marked failed in journal with no structured output")
             elif a.state == "no_result":
-                out.append(f"{prefix}결과 없음(no_result): {a.label} — journal에 result 줄은 있으나 구조화 결과가 null입니다")
+                out.append(f"{prefix}no_result: {a.label} — result record present in journal but structured payload is null")
             if a is last_reverify.get(a.unit) and a.result and a.result.get("blocking", 0):
-                out.append(f"{prefix}재검증 차단 {a.result['blocking']}건 남음({a.unit}) — 다음 단계 시작 금지 대상")
+                out.append(f"{prefix}reverify blocking remaining ({a.result['blocking']}) on unit {a.unit} — downstream stages must halt")
     return out
 
 
@@ -545,15 +545,15 @@ def evaluate(runs: list[Run], plan: plan_mod.Plan | None, now: datetime, stale_m
     reasons: list[str] = []
     if anomalies:
         level = limits.STOP
-        reasons.append(f"이상 {len(anomalies)}건")
+        reasons.append(f"{len(anomalies)} anomaly(ies)")
     for t in tasks:
         if t.judgement in (limits.WARN, limits.STOP) and not t.closed:
             level = limits.worst(level, t.judgement)
-            word = "2단 정지" if t.judgement == limits.STOP else "1단 경고"
+            word = "tier-2 stop" if t.judgement == limits.STOP else "tier-1 warn"
             reasons.append(f"task {t.id} {word}")
     if bundle is not None and bundle.judgement != limits.OK:
         level = limits.worst(level, bundle.judgement)
-        reasons.append("묶음 전체 한도 넘김" if bundle.judgement == limits.STOP else "묶음 예상 완료 넘김")
+        reasons.append("bundle deadline exceeded" if bundle.judgement == limits.STOP else "bundle planned finish exceeded")
     return Report(now=now, runs=runs, tasks=tasks, bundle=bundle, bundle_approved=approved,
                   anomalies=anomalies, verdict=level, reasons=reasons)
 
@@ -561,15 +561,15 @@ def evaluate(runs: list[Run], plan: plan_mod.Plan | None, now: datetime, stale_m
 def _build_parser():
     parser = tu.make_parser(
         "python -m phase_kit.status",
-        "실행 기록을 읽어 에이전트 상태·task 한도·묶음 한도를 판정한다. 종료 코드: 0 ok, 1 warn, 2 stop/이상, 3 입력 오류.",
+        "Inspect workflow/run journals and evaluate agent health, task limits, and bundle deadlines. Exit codes: 0 ok, 1 warn, 2 stop/anomaly, 3 input error.",
         error_exit=EXIT_INPUT,
     )
-    parser.add_argument("runs", nargs="*", metavar="run", help="run 기록 폴더 경로 또는 run id")
-    parser.add_argument("--plan", default=None, help="계획 YAML")
-    parser.add_argument("--policy", default=None, help="정책 팩 YAML")
-    parser.add_argument("--now", default=None, help="기준 시각(ISO 8601)")
-    parser.add_argument("--stale-min", type=float, default=STALE_MIN_DEFAULT, help="stale 판정 분(기본 30)")
-    parser.add_argument("--json", action="store_true", help="JSON 출력")
+    parser.add_argument("runs", nargs="*", metavar="run", help="Run directory path or run ID")
+    parser.add_argument("--plan", default=None, help="Path to plan YAML")
+    parser.add_argument("--policy", default=None, help="Path to phase policy YAML")
+    parser.add_argument("--now", default=None, help="Reference timestamp (ISO 8601)")
+    parser.add_argument("--stale-min", type=float, default=STALE_MIN_DEFAULT, help="Stale heartbeat threshold in minutes (default: 30)")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output")
     return parser
 
 
@@ -577,20 +577,20 @@ def run_status(args) -> tuple[Report, float]:
     pol = policy_mod.load_policy(args.policy)
     now = tu.parse_iso(args.now, "--now") if args.now else tu.now_utc()
     if args.stale_min < 0:
-        raise InputError("--stale-min은 0 이상이어야 합니다")
+        raise InputError("--stale-min must be >= 0")
     plan = None
     base_dir = None
     if args.plan:
         try:
             plan = plan_mod.load_plan(args.plan)
         except plan_mod.PlanError as exc:
-            raise InputError("계획 파일 오류: " + "; ".join(exc.errors)) from None
+            raise InputError("Plan file error: " + "; ".join(exc.errors)) from None
         base_dir = Path(args.plan).resolve().parent
     specs = list(args.runs)
     if not specs and plan is not None:
         specs = list(plan.current_runs)
     if not specs and plan is None:
-        raise InputError("run 인자도 --plan도 없습니다")
+        raise InputError("Neither run arguments nor --plan were provided")
     dirs: list[Path] = []
     for spec in specs:
         run_dir = find_run(spec, base_dir if not args.runs else None)
@@ -608,15 +608,15 @@ def main(argv: list[str] | None = None) -> int:
     try:
         report, _stale = run_status(args)
     except (InputError, tu.TimeError, policy_mod.PolicyError) as exc:
-        print(f"입력 오류: {exc}", file=sys.stderr)
+        print(f"input error: {exc}", file=sys.stderr)
         return EXIT_INPUT
     except Exception as exc:
-        print(f"status 내부 오류: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(f"internal status error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_INPUT
     if args.json:
         print(json.dumps(report.to_json(), ensure_ascii=False, indent=2))
     else:
-        print(f"판정: {report.verdict} (" + (", ".join(report.reasons) if report.reasons else "이상 없음") + ")")
+        print(f"Verdict: {report.verdict} (" + (", ".join(report.reasons) if report.reasons else "healthy") + ")")
     return _EXIT[report.verdict]
 
 

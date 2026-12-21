@@ -1,7 +1,7 @@
-"""실행자 무관 라운드 컴파일러 (Spec + PolicyPack + ProjectPack -> CompiledRoundIR + ReceiptContract).
+"""Executor-neutral round compiler (Round Spec + PolicyPack + ProjectPack -> CompiledRoundIR + ReceiptContract).
 
-이 계층에는 특정 에이전트 런타임이나 외부 하니스 CLI 호출 코드가 전혀 들어가지 않는다.
-모든 실행·발주는 CompiledRoundIR을 입력받는 phase_kit.executors 어댑터가 담당한다.
+This layer contains zero coupling to any specific agent runtime or external harness CLI.
+All execution and dispatch payloads are produced by phase_kit.executors adapters consuming CompiledRoundIR.
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ KNOWN_OPTION_KEYS = {"reverify_skip_small", "facts_max_chars"}
 
 
 class CompileError(ValueError):
-    """라운드 컴파일 오류(한국어 오류 목록)."""
+    """Raised when compiling a round specification fails validation."""
 
     def __init__(self, errors: str | list[str]):
         if isinstance(errors, str):
@@ -101,8 +101,8 @@ class CompiledRoundIR:
         }
 
 
-def _dots(items: list[Any]) -> str:
-    return "·".join(str(i) for i in items)
+def _csv(items: list[Any]) -> str:
+    return ", ".join(str(i) for i in items)
 
 
 def _fmt_num(x: Any) -> str | None:
@@ -116,7 +116,7 @@ def _fmt_num(x: Any) -> str | None:
 def read_prompt(prompts_dir: Path, name: str) -> str:
     p = prompts_dir / name
     if not p.is_file():
-        raise CompileError(f"프롬프트 파일이 없습니다: {p}")
+        raise CompileError(f"Prompt template file not found: {p}")
     return p.read_text(encoding="utf-8").strip()
 
 
@@ -124,7 +124,7 @@ def fill_optional_line_template(text: str, values: dict[str, str | None], name: 
     found = set(PLACEHOLDER_RE.findall(text))
     unknown = sorted(found - set(values))
     if unknown:
-        raise CompileError(f"{name}: 채우지 못하는 자리표가 있습니다: " + ", ".join("{{" + u + "}}" for u in unknown))
+        raise CompileError(f"{name}: unresolved template placeholder(s): " + ", ".join("{{" + u + "}}" for u in unknown))
     out: list[str] = []
     for line in text.split("\n"):
         keys = PLACEHOLDER_RE.findall(line)
@@ -157,123 +157,123 @@ def parse_round_spec(raw: Any, pol: policy_mod.PhasePolicy) -> tuple[dict[str, A
     errs: list[str] = []
     warns: list[str] = []
     if not isinstance(raw, dict):
-        return {}, warns, ["명세 최상위는 매핑(YAML 딕셔너리)이어야 합니다"]
+        return {}, warns, ["Round spec top-level value must be a YAML mapping"]
     for k in raw:
         if k not in KNOWN_SPEC_KEYS:
-            warns.append(f"모르는 최상위 칸 '{k}'은 무시합니다")
+            warns.append(f"Ignoring unknown top-level key '{k}'")
 
     meta_in = raw.get("meta")
     meta = {"name": None, "description": None}
     if not isinstance(meta_in, dict):
-        errs.append("필수 칸 meta가 없거나 매핑이 아닙니다")
+        errs.append("Required key 'meta' is missing or not a mapping")
     else:
         name, desc = meta_in.get("name"), meta_in.get("description")
         if not isinstance(name, str) or not schema.NAME_RE.match(name):
-            errs.append(f"meta.name '{name}' 형식이 잘못됐습니다([a-z0-9-]+)")
+            errs.append(f"Invalid meta.name '{name}' (expected [a-z0-9-]+)")
         else:
             meta["name"] = name
         if not isinstance(desc, str) or not desc.strip():
-            errs.append("필수 칸 meta.description이 없습니다")
+            errs.append("Required key 'meta.description' is missing or empty")
         else:
             meta["description"] = desc
 
     profile = raw.get("profile")
     if not isinstance(profile, str) or not profile:
-        errs.append("필수 칸 profile이 없습니다")
+        errs.append("Required key 'profile' is missing")
         profile = None
 
     default_model = raw.get("default_model")
     if default_model is not None and default_model not in MODELS:
-        errs.append(f"default_model '{default_model}'을(를) 쓸 수 없습니다 — {'·'.join(MODELS)}만 됩니다")
+        errs.append(f"Unsupported default_model '{default_model}' — must be one of {', '.join(MODELS)}")
     default_effort = raw.get("default_effort")
     if default_effort is not None and default_effort not in EFFORTS:
-        errs.append(f"default_effort '{default_effort}'을(를) 쓸 수 없습니다 — {'·'.join(EFFORTS)}만 됩니다")
+        errs.append(f"Unsupported default_effort '{default_effort}' — must be one of {', '.join(EFFORTS)}")
 
     decisions_ref = raw.get("decisions_ref")
     if decisions_ref is not None and not isinstance(decisions_ref, str):
-        errs.append("decisions_ref는 문자열이어야 합니다")
+        errs.append("decisions_ref must be a string")
     base_commit = raw.get("base_commit")
     if base_commit is not None and not isinstance(base_commit, str):
-        errs.append("base_commit은 문자열이어야 합니다")
+        errs.append("base_commit must be a string")
 
     extra_rules = raw.get("extra_rules") or []
     if not isinstance(extra_rules, list) or not all(isinstance(x, str) for x in extra_rules):
-        errs.append("extra_rules는 문자열 목록이어야 합니다")
+        errs.append("extra_rules must be a list of strings")
         extra_rules = []
 
     auth_in = raw.get("authorized_work_repos") or []
     authorized_work_repos: list[str] = []
     if not isinstance(auth_in, list) or not all(isinstance(x, str) and x.strip() for x in auth_in):
-        errs.append("authorized_work_repos는 비어 있지 않은 문자열 목록이어야 합니다")
+        errs.append("authorized_work_repos must be a list of non-empty strings")
     elif len(set(auth_in)) != len(auth_in):
-        errs.append("authorized_work_repos에 중복된 저장소 이름이 있습니다")
+        errs.append("authorized_work_repos contains duplicate repository names")
     else:
         authorized_work_repos = list(auth_in)
 
     prior: list[dict[str, str]] = []
     prior_in = raw.get("prior") or []
     if not isinstance(prior_in, list):
-        errs.append("prior는 목록이어야 합니다")
+        errs.append("prior must be a list")
     else:
         for i, p in enumerate(prior_in):
             if isinstance(p, dict) and all(isinstance(p.get(k), str) and p.get(k) for k in ("id", "verdict", "summary")):
                 prior.append({"id": p["id"], "verdict": p["verdict"], "summary": p["summary"]})
             else:
-                errs.append(f"prior[{i}]에는 id·verdict·summary가 필요합니다")
+                errs.append(f"prior[{i}] requires non-empty 'id', 'verdict', and 'summary' strings")
 
     facts: list[dict[str, str]] = []
     facts_in = raw.get("facts") or []
     if not isinstance(facts_in, list):
-        errs.append("facts는 목록이어야 합니다")
+        errs.append("facts must be a list")
     else:
         for i, f in enumerate(facts_in):
             if isinstance(f, dict) and isinstance(f.get("id"), str) and f.get("id") and isinstance(f.get("text"), str):
                 facts.append({"id": f["id"], "text": f["text"]})
             else:
-                errs.append(f"facts[{i}]에는 id·text가 필요합니다")
+                errs.append(f"facts[{i}] requires 'id' and 'text' strings")
 
     units: list[dict[str, Any]] = []
     units_in = raw.get("units")
     if not isinstance(units_in, list) or not units_in:
-        errs.append("필수 칸 units가 없거나 비었습니다")
+        errs.append("Required key 'units' is missing or empty")
     else:
         seen_u: set[str] = set()
         for i, u in enumerate(units_in):
             if not isinstance(u, dict):
-                errs.append(f"units[{i}]이 매핑이 아닙니다")
+                errs.append(f"units[{i}] must be a mapping")
                 continue
             for k in u:
                 if k not in KNOWN_UNIT_KEYS:
-                    warns.append(f"단위 {u.get('id', i)}: 모르는 칸 '{k}' 무시")
+                    warns.append(f"Unit {u.get('id', i)}: ignoring unknown key '{k}'")
             uid = u.get("id")
             if not isinstance(uid, str) or not schema.ID_RE.match(uid):
-                errs.append(f"단위 id '{uid}' 형식이 잘못됐습니다([A-Za-z0-9-]+)")
+                errs.append(f"Invalid unit id '{uid}' (expected [A-Za-z0-9-]+)")
                 uid_label = f"units[{i}]"
             elif uid in seen_u:
-                errs.append(f"단위 id가 중복입니다: {uid}")
+                errs.append(f"Duplicate unit id: {uid}")
                 uid_label = uid
             else:
                 seen_u.add(uid)
                 uid_label = uid
             title = u.get("title")
             if not isinstance(title, str) or not title.strip():
-                errs.append(f"단위 {uid_label}: 필수 칸 title이 없습니다")
+                errs.append(f"Unit {uid_label}: missing required 'title'")
             prompt = u.get("prompt")
             if not isinstance(prompt, str) or not prompt.strip():
-                errs.append(f"단위 {uid_label}: 필수 칸 prompt가 없습니다")
+                errs.append(f"Unit {uid_label}: missing required 'prompt'")
             accept = u.get("accept")
             if isinstance(accept, str):
-                errs.append(f"단위 {uid_label}: accept는 문자열이 아니라 목록이어야 합니다")
+                errs.append(f"Unit {uid_label}: 'accept' must be a list of strings, not a single string")
                 accept = None
             elif not isinstance(accept, list) or not accept or not all(isinstance(a, str) and a.strip() for a in accept):
-                errs.append(f"단위 {uid_label}: accept는 비어 있지 않은 문자열 목록이어야 합니다")
+                errs.append(f"Unit {uid_label}: 'accept' must be a non-empty list of strings")
                 accept = None
             models_in = u.get("models") or {}
             models: dict[str, str] = {}
             if isinstance(models_in, dict):
                 for st, m in models_in.items():
                     if st not in STAGES or m not in MODELS:
-                        errs.append(f"단위 {uid_label}: models.{st}={m!r} 값이 잘못됐습니다")
+                        errs.append(f"Unit {uid_label}: invalid models.{st}={m!r}")
                     else:
                         models[st] = m
             efforts_in = u.get("efforts") or {}
@@ -281,17 +281,17 @@ def parse_round_spec(raw: Any, pol: policy_mod.PhasePolicy) -> tuple[dict[str, A
             if isinstance(efforts_in, dict):
                 for st, ef in efforts_in.items():
                     if st not in STAGES or ef not in EFFORTS:
-                        errs.append(f"단위 {uid_label}: efforts.{st}={ef!r} 값이 잘못됐습니다")
+                        errs.append(f"Unit {uid_label}: invalid efforts.{st}={ef!r}")
                     else:
                         efforts[st] = ef
             group = u.get("group")
             if group is not None and (not isinstance(group, str) or not schema.ID_RE.match(group)):
-                errs.append(f"단위 {uid_label}: group 형식이 잘못됐습니다")
+                errs.append(f"Unit {uid_label}: invalid group identifier")
             smoke = u.get("smoke")
             if group and smoke:
-                errs.append(f"단위 {uid_label}: 병렬 묶음(group) 단위에는 smoke를 둘 수 없습니다")
+                errs.append(f"Unit {uid_label}: parallel group units cannot define per-unit smoke commands")
             if smoke is not None and not isinstance(smoke, str):
-                errs.append(f"단위 {uid_label}: smoke는 문자열 또는 null이어야 합니다")
+                errs.append(f"Unit {uid_label}: smoke must be a string or null")
             units.append({
                 "id": uid,
                 "title": title,
@@ -312,35 +312,35 @@ def parse_round_spec(raw: Any, pol: policy_mod.PhasePolicy) -> tuple[dict[str, A
                 if prev_group:
                     closed_groups.add(prev_group)
                 if g2 and g2 in closed_groups:
-                    errs.append(f"group '{g2}'의 단위들이 떨어져 있습니다 — 이어서 적으세요")
+                    errs.append(f"Units in group '{g2}' are non-contiguous — group members must be listed consecutively")
             prev_group = g2
 
     gates: list[dict[str, Any]] = []
     gates_in = raw.get("gates") or []
     if not isinstance(gates_in, list):
-        errs.append("gates는 목록이어야 합니다")
+        errs.append("gates must be a list")
     else:
         seen_g: set[str] = set()
         for i, g in enumerate(gates_in):
             if not isinstance(g, dict):
-                errs.append(f"gates[{i}]이 매핑이 아닙니다")
+                errs.append(f"gates[{i}] must be a mapping")
                 continue
             gname = g.get("name")
             if not isinstance(gname, str) or not gname or ":" in gname or "\n" in gname:
-                errs.append(f"gates[{i}]: 유효하지 않은 gate 이름 {gname!r}")
+                errs.append(f"gates[{i}]: invalid gate name {gname!r}")
             elif gname in seen_g:
-                errs.append(f"gate 이름이 중복입니다: {gname}")
+                errs.append(f"Duplicate gate name: {gname}")
             else:
                 seen_g.add(gname)
             gprompt = g.get("prompt")
             if not isinstance(gprompt, str) or not gprompt.strip():
-                errs.append(f"gate {gname}: 필수 칸 prompt가 없습니다")
+                errs.append(f"Gate {gname}: missing required 'prompt'")
             gmodel = g.get("model")
             if gmodel is not None and gmodel not in MODELS:
-                errs.append(f"gate {gname}: 지원하지 않는 모델 {gmodel!r}")
+                errs.append(f"Gate {gname}: unsupported model {gmodel!r}")
             geffort = g.get("effort")
             if geffort is not None and geffort not in EFFORTS:
-                errs.append(f"gate {gname}: 지원하지 않는 effort {geffort!r}")
+                errs.append(f"Gate {gname}: unsupported effort {geffort!r}")
             gates.append({
                 "name": gname,
                 "model": gmodel,
@@ -362,14 +362,14 @@ def parse_round_spec(raw: Any, pol: policy_mod.PhasePolicy) -> tuple[dict[str, A
             elif k == "facts_max_chars" and isinstance(v, int) and not isinstance(v, bool) and v > 0:
                 options[k] = v
             elif k not in KNOWN_OPTION_KEYS:
-                warns.append(f"모르는 옵션 '{k}' 무시")
+                warns.append(f"Ignoring unknown option '{k}'")
 
     for f in facts:
         if len(f["text"].strip()) > 800:
-            errs.append(f"facts '{f['id']}'가 800자를 넘습니다")
+            errs.append(f"Fact '{f['id']}' exceeds 800 characters")
     initial_chars = sum(len(f"{f['id']}: {f['text'].strip()}") + 1 for f in facts)
     if facts and initial_chars > options["facts_max_chars"] // 2:
-        errs.append("초기 facts 합이 facts_max_chars의 절반을 넘습니다")
+        errs.append("Initial facts total exceeds half of facts_max_chars")
 
     spec = {
         "meta": meta,
@@ -399,8 +399,8 @@ def profile_template_context(profile: dict[str, Any], spec: dict[str, Any]) -> d
         "work_repo": guards.effective_repo_path(work) if work else None,
         "work_branch": work.get("branch") if work else None,
         "evidence_root": profile.get("evidence_root") or "/tmp/pk-evidence",
-        "test_ports": _dots(ports) if ports else None,
-        "prod_ports": _dots(prod_ports) if prod_ports else None,
+        "test_ports": _csv(ports) if ports else None,
+        "prod_ports": _csv(prod_ports) if prod_ports else None,
         "container_prefix": profile.get("container_prefix") or None,
         "lock_path": (profile["shared_lock"] or {}).get("path") or None,
         "base_commit": spec.get("base_commit") or None,
@@ -417,85 +417,84 @@ def render_common_block(
     agent_lessons: list[dict[str, Any]],
     spec: dict[str, Any],
 ) -> str:
-    L: list[str] = ["[공통 규칙 — 꼭 지킬 것]"]
+    L: list[str] = ["[Common Rules — Mandatory]"]
     repos = profile["repos"]
     works = [r for r in repos if r["role"] == "work"]
     if works:
         w = works[0]
         wpath = guards.effective_repo_path(w)
-        s = f"- 작업 위치: **{wpath}** ({w['name']}"
+        s = f"- Primary work repository: **{wpath}** ({w['name']}"
         if w.get("branch"):
             s += f", branch {w['branch']}"
-        s += "). 시작할 때 git log로 HEAD를 확인한다. 편집·시험·커밋은 여기서 한다."
+        s += "). Check HEAD via `git log` before starting. Perform all edits, tests, and commits here."
         if w.get("branch") and w.get("push"):
-            s += f" 커밋 branch는 {w['branch']}, push는 `{w['push']}`, ahead 0."
+            s += f" Target branch: {w['branch']}, push via `{w['push']}`, ahead 0."
         elif w.get("branch"):
-            s += f" 커밋 branch는 {w['branch']}."
+            s += f" Target branch: {w['branch']}."
         elif w.get("push"):
-            s += f" push는 `{w['push']}`, ahead 0."
-        s += " 커밋은 단계마다 자주(시험 통과 직후)."
+            s += f" Push via `{w['push']}`, ahead 0."
+        s += " Commit incrementally immediately after passing tests."
         if w.get("notes"):
-            s += f" 메모: {w['notes']}"
+            s += f" Note: {w['notes']}"
         L.append(s)
         for r in works[1:]:
             rpath = guards.effective_repo_path(r)
-            extra = f"- 추가 작업 저장소: **{rpath}** ({r['name']}"
+            extra = f"- Additional work repository: **{rpath}** ({r['name']}"
             if r.get("branch"):
                 extra += f", branch {r['branch']}"
             extra += ")"
             if r.get("push"):
-                extra += f", push는 `{r['push']}`"
+                extra += f", push via `{r['push']}`"
             if r.get("notes"):
-                extra += f". 메모: {r['notes']}"
+                extra += f". Note: {r['notes']}"
             L.append(extra + ".")
 
     def repo_list(rs: list[dict[str, Any]]) -> str:
         return ", ".join(
-            f"{r['path']}({r['name']}" + (f" — {r['notes']}" if r.get("notes") else "") + ")"
+            f"{r['path']} ({r['name']}" + (f" — {r['notes']}" if r.get("notes") else "") + ")"
             for r in rs
         )
 
     ro = [r for r in repos if r["role"] == "read_only"]
     if ro:
-        L.append(f"- 읽기 전용 저장소 — 읽기·복사만 한다(수정·커밋·삭제·이동·권한 변경 금지, git은 읽기 명령만): {repo_list(ro)}")
+        L.append(f"- Read-only repositories — read/copy only (no edits, commits, deletes, moves, or permission changes; read-only git commands only): {repo_list(ro)}")
     fb = [r for r in repos if r["role"] == "forbidden"]
     if fb:
-        L.append(f"- 접근 금지 저장소 — 읽지도 쓰지도 않는다: {repo_list(fb)}")
+        L.append(f"- Forbidden repositories — neither read nor write: {repo_list(fb)}")
     if profile["read_only_paths"]:
-        L.append(f"- 읽기 전용 경로 — 읽기·복사만 한다(glob 가능): {', '.join(profile['read_only_paths'])}")
+        L.append(f"- Read-only host paths — read/copy only (globs allowed): {', '.join(profile['read_only_paths'])}")
     if profile.get("read_only_rel"):
-        L.append(f"- 저장소 내 읽기 전용 경로 — 수정 금지: {', '.join(profile['read_only_rel'])}")
+        L.append(f"- Read-only repo-relative paths — do not modify: {', '.join(profile['read_only_rel'])}")
 
-    # write_scope 및 public 가시성 규칙 자동 주입(선언된 경우에만)
     ws = profile.get("write_scope") or {}
     for rname, scopes in ws.items():
-        L.append(f"- 허용 쓰기 범위(write_scope — {rname}): {', '.join(scopes)} 안의 파일만 수정한다(소유 밖 경로 및 타 역할의 하위 소유 경로 직접 수정 금지).")
+        L.append(f"- Allowed write_scope ({rname}): modify files strictly within {', '.join(scopes)} (never edit out-of-scope paths or sub-paths owned by sibling profiles).")
     pub_repos = [r["name"] for r in works if r.get("visibility") == "public"]
     if pub_repos:
-        L.append(f"- 공개 저장소 보호({', '.join(pub_repos)}): 호스트 홈 경로·내부/사설 IP·워크스페이스 식별자·비밀 토큰을 파일이나 커밋에 절대 쓰지 않는다.")
+        L.append(f"- Public repository hygiene ({', '.join(pub_repos)}): never write host home paths, private/internal IPs, workspace identifiers, or secret tokens in files or commit messages.")
 
     prod = profile["prod"]
     pp, pa = prod.get("ports", []), prod.get("paths", [])
     if pp and pa:
-        L.append(f"- 운영: 운영 포트({_dots(pp)})와 운영 경로({', '.join(pa)})는 건드리지 않는다.")
+        L.append(f"- Production safety: never touch production ports ({_csv(pp)}) or production paths ({', '.join(pa)}).")
     elif pp:
-        L.append(f"- 운영: 운영 포트({_dots(pp)})는 건드리지 않는다.")
+        L.append(f"- Production safety: never touch production ports ({_csv(pp)}).")
     elif pa:
-        L.append(f"- 운영: 운영 경로({', '.join(pa)})는 건드리지 않는다.")
+        L.append(f"- Production safety: never touch production paths ({', '.join(pa)}).")
     for f in prod.get("forbid", []):
-        L.append(f"- 운영 금지: {f}")
+        L.append(f"- Production prohibition: {f}")
 
     sl = profile["shared_lock"]
     ops = sl.get("heavy_ops", [])
     if sl.get("path"):
-        s = f"- 공유 잠금: {sl['path']}"
+        s = f"- Shared lock: {sl['path']}"
         if ops:
-            s += f" — 무거운 실행({', '.join(ops)})은 이 잠금 아래에서만 한다."
+            s += f" — run heavy operations ({', '.join(ops)}) strictly under this lock."
         L.append(s)
     elif ops:
-        L.append(f"- 무거운 실행: {', '.join(ops)}")
+        L.append(f"- Heavy operations: {', '.join(ops)}")
     for r in sl.get("rules", []):
-        L.append(f"- 잠금 규칙: {r}")
+        L.append(f"- Lock rule: {r}")
 
     res = profile["resources"]
     mem, io = _fmt_num(res.get("mem_available_min_gib")), _fmt_num(res.get("io_full_avg10_max_pct"))
@@ -503,51 +502,51 @@ def render_common_block(
     if mem or io:
         parts = []
         if mem:
-            parts.append(f"MemAvailable {mem} GiB 이상")
+            parts.append(f"MemAvailable >= {mem} GiB")
         if io:
-            parts.append(f"IO 압박(/proc/pressure/io의 full avg10) {io}% 이하")
-        s = f"- 자원: 무거운 실행은 시작 전 {', '.join(parts)}일 때만 한다"
+            parts.append(f"IO pressure (/proc/pressure/io full avg10) <= {io}%")
+        s = f"- Resource floor: start heavy runs only when {' and '.join(parts)}"
         if retry or wmax:
-            s += " — 넘으면 무거운 실행을 미루고"
+            s += " — otherwise defer heavy execution"
             if retry:
-                s += f" {retry}분마다 다시 본다"
+                s += f" and re-check every {retry}m"
             if wmax:
-                s += f"(최대 {wmax}분, 그동안 가벼운 일)"
+                s += f" (up to {wmax}m while doing lightweight work)"
         L.append(s + ".")
 
     if profile["test_commands"]:
-        L.append("- 시험 명령:")
+        L.append("- Test commands:")
         for c in profile["test_commands"]:
             L.append(f"  - {c['name']}: `{c['cmd']}`" + (f" — {c['notes']}" if c.get("notes") else ""))
     if profile["cli"]:
-        L.append("- CLI 필수 인자:")
+        L.append("- Required CLI flags:")
         for c in profile["cli"]:
-            L.append(f"  - {c['name']}: {c['must']}" + (f" (이유: {c['why']})" if c.get("why") else ""))
+            L.append(f"  - {c['name']}: {c['must']}" + (f" (reason: {c['why']})" if c.get("why") else ""))
 
     ts = profile.get("test_servers") or {}
     tp, tc = ts.get("ports", []), ts.get("closed_ports", [])
     if tp or tc:
-        s = "- 시험 서버 포트:"
+        s = "- Test server ports:"
         if tp:
-            s += f" {_dots(tp)}"
+            s += f" {_csv(tp)}"
         if tc:
-            s += f" (시작 전에 비어 있어야 하는 다른 시험 주소: {_dots(tc)} — 실행기가 띄우는 포트는 실행 중 열려 있을 수 있다. 프로필 규칙을 본다)"
+            s += f" (ports that must be free before launch: {_csv(tc)} — ports spawned by the active test runner may be open during execution; follow profile rules)"
         L.append(s + ".")
-    L.append(f"- 무거운 실행 위치: {profile['heavy_exec']}(이 호스트에서 직접 실행한다)." if profile["heavy_exec"] == "host" else f"- 무거운 실행 위치: {profile['heavy_exec']}.")
-    L.append(f"- 증거·로그 위치: {profile.get('evidence_root') or '/tmp/pk-evidence'} 아래(저장소 안에는 메모·로그 파일을 만들지 않는다).")
+    L.append(f"- Heavy execution target: {profile['heavy_exec']} (run directly on this host)." if profile["heavy_exec"] == "host" else f"- Heavy execution target: {profile['heavy_exec']}.")
+    L.append(f"- Evidence & log root: under {profile.get('evidence_root') or '/tmp/pk-evidence'} (never create scratch notes or logs inside any repository).")
     for r in profile["rules"]:
         L.append(f"- {r}")
 
     if agent_lessons:
         L.append("")
-        L.append("[교훈 — 앞 phase에서 배운 규칙]")
+        L.append("[Lessons — Rules Learned from Prior Phases]")
         for les in agent_lessons:
             L.append(f"- {les['rule']}")
     if spec.get("decisions_ref") or spec["extra_rules"]:
         L.append("")
-        L.append("[이번 라운드 기준·추가 규칙]")
+        L.append("[Round Baseline & Additional Rules]")
         if spec.get("decisions_ref"):
-            L.append(f"- 기준: {spec['decisions_ref']}")
+            L.append(f"- Decisions reference: {spec['decisions_ref']}")
         for r in spec["extra_rules"]:
             L.append(f"- {r}")
     return "\n".join(L)
@@ -565,7 +564,7 @@ def render_gate_common_block(
         "gate_common.txt",
     )
     if gate_lessons:
-        text += "\n\n[교훈 — gate에서 지킬 규칙]\n" + "\n".join(f"- {l['rule']}" for l in gate_lessons)
+        text += "\n\n[Lessons — Gate Rules]\n" + "\n".join(f"- {l['rule']}" for l in gate_lessons)
     return text
 
 
@@ -588,7 +587,7 @@ def compile_round(
             pack = schema.ProjectPack(
                 **{**pack.__dict__, "profiles_dir": Path(profiles_dir).resolve()}
             )
-        raw_spec = schema.load_yaml_file(spec_file, "라운드 명세")
+        raw_spec = schema.load_yaml_file(spec_file, "Round spec")
     except (policy_mod.PolicyError, schema.SchemaError) as exc:
         raise CompileError(exc.errors if isinstance(exc, schema.SchemaError) else str(exc)) from exc
 
@@ -629,7 +628,7 @@ def compile_round(
         missing = [lid for lid in pack.required_lessons if lid not in present]
         if missing:
             raise CompileError(
-                f"팩 '{pack.name}'의 프로필 '{profile['name']}' 컴파일에는 필수 정본 교훈이 모두 포함되어야 합니다(누락: {', '.join(missing)})"
+                f"Compiling profile '{profile['name']}' in pack '{pack.name}' requires canonical lesson(s): {', '.join(missing)}"
             )
 
     pr_dir = Path(prompts_dir) if prompts_dir else DEFAULT_PROMPTS_DIR
@@ -643,7 +642,7 @@ def compile_round(
     )
     if left:
         raise CompileError(
-            ["지시문에 채워지지 않은 {{자리표}}가 남았습니다:"] + [f"  {h}" for h in left]
+            ["Unresolved {{placeholder}} tokens remain in compiled instructions:"] + [f"  {h}" for h in left]
         )
 
     sess = profile.get("session") or {}
@@ -670,17 +669,17 @@ def main(argv: list[str] | None = None) -> int:
 
     ap = argparse.ArgumentParser(
         prog="python -m phase_kit.compiler",
-        description="라운드 명세와 프로젝트 팩을 실행자 중립 IR로 컴파일하거나 어댑터 발주 산출물을 생성한다.",
+        description="Compile a round spec and project pack into executor-neutral IR or adapter dispatch artifacts.",
     )
     ap.add_argument("subcmd", choices=("ir", "prereview", "unit-prompt", "dispatch-plan"))
-    ap.add_argument("spec", help="라운드 명세 YAML 경로")
-    ap.add_argument("--pack", default=None, help="프로젝트 팩 폴더 또는 pack.yaml 경로(기본: packs/default)")
+    ap.add_argument("spec", help="Path to round spec YAML")
+    ap.add_argument("--pack", default=None, help="Project pack directory or pack.yaml path (default: packs/default)")
     ap.add_argument("--profiles-dir", dest="profiles_dir", default=None)
     ap.add_argument("--lessons", default=None)
     ap.add_argument("--prompts-dir", dest="prompts_dir", default=None)
     ap.add_argument("--policy", default=None)
-    ap.add_argument("--adapter", default="managed-worker", help="실행자 어댑터 이름(기본: managed-worker)")
-    ap.add_argument("--unit", default=None, help="대상 단위 ID(unit-prompt·dispatch-plan)")
+    ap.add_argument("--adapter", default="managed-worker", help="Executor adapter name (default: managed-worker)")
+    ap.add_argument("--unit", default=None, help="Target unit ID (required for unit-prompt; optional for dispatch-plan)")
     ap.add_argument("--receipt-path", dest="receipt_path", default=None)
     ap.add_argument("--allow-draft", dest="allow_draft", action="store_true")
     ap.add_argument("-o", "--output", default=None)
@@ -697,7 +696,7 @@ def main(argv: list[str] | None = None) -> int:
             allow_draft=args.allow_draft,
         )
         for w in ir.warnings:
-            sys.stderr.write(f"경고: {w}\n")
+            sys.stderr.write(f"warning: {w}\n")
 
         if args.subcmd == "ir":
             content = json.dumps(ir.to_summary_dict(), ensure_ascii=False, indent=2) + "\n"
@@ -708,7 +707,7 @@ def main(argv: list[str] | None = None) -> int:
                 content = plan.prompt
             elif args.subcmd == "unit-prompt":
                 if not args.unit:
-                    raise CompileError("unit-prompt에는 --unit <단위ID>가 필요합니다")
+                    raise CompileError("unit-prompt requires --unit <unit_id>")
                 plan = adapter.prepare_unit(ir, args.unit, receipt_path=args.receipt_path)
                 content = plan.prompt
             else:
@@ -721,7 +720,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.output:
             out_p = Path(args.output)
             if out_p.resolve() == ir.spec_path:
-                raise CompileError("-o 출력 경로가 입력 명세 파일과 같습니다")
+                raise CompileError("-o output path cannot overwrite the input spec file")
             out_p.parent.mkdir(parents=True, exist_ok=True)
             out_p.write_text(content, encoding="utf-8", newline="\n")
         else:
@@ -730,9 +729,9 @@ def main(argv: list[str] | None = None) -> int:
     except (CompileError, ValueError, KeyError) as exc:
         if isinstance(exc, CompileError):
             for err in exc.errors:
-                sys.stderr.write(f"오류: {err}\n")
+                sys.stderr.write(f"error: {err}\n")
         else:
-            sys.stderr.write(f"오류: {exc}\n")
+            sys.stderr.write(f"error: {exc}\n")
         return 1
 
 

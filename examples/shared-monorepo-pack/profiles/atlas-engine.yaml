@@ -3,7 +3,7 @@ name: atlas-engine
 status: active
 role: master
 runtime: claude
-description: "Atlas 코어 엔진 서브패키지 담당 세션"
+description: "Atlas core engine subpackage session"
 session:
   workspace_id: "ws_atlas_engine"
   agent_id: "agent_atlas_engine"
@@ -27,4 +27,4 @@ test_commands:
     cmd: "pytest -q tests/engine"
 evidence_root: /tmp/atlas-engine-evidence
 rules:
-  - "공개 저장소이므로 호스트 홈 경로·사설 IP·비밀 토큰을 파일과 커밋에 쓰지 않는다."
+  - "Public repository: never write host home paths, private IPs, or secret tokens into files or commits."

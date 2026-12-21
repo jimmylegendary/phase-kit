@@ -1,8 +1,8 @@
-"""외부 실행 하니스 CLI 연동용 표준 번들 어댑터 및 기록된 라운드 재생 비교기.
+"""Standardized external harness bundle adapter and recorded-round replay equivalence comparator.
 
-- CompiledRoundIR을 외부 실행 하니스가 읽을 수 있는 표준 번들(`phase-kit-round-bundle/v1`)로 직렬화한다.
-- 이전 실행자(managed-worker, local-bench 등)가 남긴 NormalizedReceipt 묶음과 새 실행자 결과를 비교하는
-  compare_recorded_round()를 제공해 백엔드 교체 시 회귀·동치 검증에 사용한다.
+- Serializes CompiledRoundIR into a portable bundle (`phase-kit-round-bundle/v1`) consumable by external CLI harnesses.
+- Provides compare_recorded_round() to verify acceptance equivalence between receipts recorded by an earlier
+  backend (e.g., managed-worker or local-bench) and a candidate backend during migration or regression testing.
 """
 from __future__ import annotations
 
@@ -26,22 +26,22 @@ def compare_recorded_round(
     baseline: list[NormalizedReceipt],
     candidate: list[NormalizedReceipt],
 ) -> ReplayComparison:
-    """기록된 라운드 영수증 묶음과 새 실행자 영수증 묶음의 수용 동치성을 비교한다."""
+    """Compare acceptance equivalence between baseline round receipts and candidate executor receipts."""
     diffs: list[str] = []
     if len(baseline) != len(candidate):
-        diffs.append(f"실행된 단위 수 불일치: baseline={len(baseline)}, candidate={len(candidate)}")
+        diffs.append(f"Executed unit count mismatch: baseline={len(baseline)}, candidate={len(candidate)}")
     for b, c in zip(baseline, candidate):
         if b.unit_id != c.unit_id:
-            diffs.append(f"단위 순서 불일치: {b.unit_id} != {c.unit_id}")
+            diffs.append(f"Unit order mismatch: {b.unit_id} != {c.unit_id}")
             continue
         if b.verdict != c.verdict:
-            diffs.append(f"단위 {b.unit_id} verdict 불일치: {b.verdict} != {c.verdict}")
+            diffs.append(f"Unit {b.unit_id} verdict mismatch: {b.verdict} != {c.verdict}")
         if b.audit_passed != c.audit_passed:
-            diffs.append(f"단위 {b.unit_id} 감사 통과 여부 불일치: {b.audit_passed} != {c.audit_passed}")
+            diffs.append(f"Unit {b.unit_id} audit_passed mismatch: {b.audit_passed} != {c.audit_passed}")
         b_done = {r.get("item") for r in b.req_map if isinstance(r, dict) and r.get("status") == "done"}
         c_done = {r.get("item") for r in c.req_map if isinstance(r, dict) and r.get("status") == "done"}
         if b_done != c_done:
-            diffs.append(f"단위 {b.unit_id} 완료 수용 항목 집합 불일치: {sorted(b_done)} != {sorted(c_done)}")
+            diffs.append(f"Unit {b.unit_id} completed acceptance item set mismatch: {sorted(b_done)} != {sorted(c_done)}")
     return ReplayComparison(equivalent=len(diffs) == 0, mismatches=tuple(diffs))
 
 
@@ -101,7 +101,7 @@ class HarnessBundleAdapter(ExecutorAdapter):
     ) -> DispatchPlan:
         matches = [u for u in ir.spec["units"] if u["id"] == unit_id]
         if not matches:
-            raise ValueError(f"단위 '{unit_id}'가 명세에 없습니다")
+            raise ValueError(f"Unit '{unit_id}' not found in round spec")
         rcpt = (
             guards.validate_receipt_path_outside_repos(receipt_path, ir.profile)
             if receipt_path is not None

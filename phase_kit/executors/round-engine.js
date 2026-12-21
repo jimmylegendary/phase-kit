@@ -1,14 +1,14 @@
-export const meta = /*@@META@@*/ { name: 'round-engine-template', description: '엔진 템플릿 — 생성기가 채우기 전 모양', phases: [{ title: 'Build', detail: '단위 실행' }, { title: 'Gate', detail: '라운드 끝 gate' }] }
+export const meta = /*@@META@@*/ { name: 'round-engine-template', description: 'Round engine template before generator substitution', phases: [{ title: 'Build', detail: 'Unit execution' }, { title: 'Gate', detail: 'End-of-round gates' }] }
 const SPEC = /*@@SPEC@@*/ null
-// [라운드 엔진 — phase-kit] 이 코드는 phase_kit/executors/round-engine.js 템플릿에서 생성된다.
-// 데이터는 SPEC 에서만 오며 프로젝트 고유 값이 없다. 워크플로 재개를 위해 시각 함수(Date)는 쓰지 않는다.
+// [Round Engine — phase-kit] Generated from phase_kit/executors/round-engine.js.
+// All runtime parameters come from SPEC with zero hardcoded project data. Wall-clock Date calls are prohibited for deterministic replay.
 
 if (SPEC === null || typeof SPEC !== 'object') {
-  throw new Error('이 파일은 엔진 템플릿입니다 — workflow-js 어댑터로 생성한 스크립트를 실행하세요')
+  throw new Error('This file is the uncompiled round-engine template — execute a script generated via the workflow-js adapter')
 }
 const OPT = Object.assign({ reverify_skip_small: true, facts_max_chars: 9000 }, SPEC.options || {})
 const P = SPEC.prompts || {}
-if (!P.common) throw new Error('SPEC.prompts.common 이 비어 있습니다')
+if (!P.common) throw new Error('SPEC.prompts.common is empty')
 const COMMON = P.common
 const GATE_COMMON = P.gate_common || ''
 const VERIFY_RULE = P.verify_rule || ''
@@ -50,7 +50,7 @@ function mergeLocal(L) {
 }
 function factsBlock(L) {
   const s = (L ? facts.concat(L.facts) : facts).join('\n')
-  return s ? `\n[앞 에이전트·앞 run이 알아낸 운영 사실 — 다시 찾지 말고 그대로 쓴다]\n${s.slice(-Math.max(1, OPT.facts_max_chars | 0))}` : ''
+  return s ? `\n[Operational Facts Discovered by Prior Agents/Runs — Reuse Directly]\n${s.slice(-Math.max(1, OPT.facts_max_chars | 0))}` : ''
 }
 function addCheck(x) { if (!gateChecklist.includes(x)) gateChecklist.push(x) }
 for (const f of SPEC.facts || []) addFact(f.id, f.text)
@@ -60,75 +60,75 @@ function claimsOf(impl) { return { verdict: impl.verdict, commits: impl.commits 
 function mergeImpl(a, b) {
   const byItem = new Map((a.req_map || []).map(r => [normItem(r.item), r]))
   for (const r of b.req_map || []) byItem.set(normItem(r.item), r)
-  return { ...a, verdict: b.verdict, files: [...new Set([...(a.files || []), ...(b.files || [])])], commits: [...(a.commits || []), ...(b.commits || [])], req_map: [...byItem.values()], blockers: b.blockers || [], commands: [...(a.commands || []), ...(b.commands || [])], summary: `${a.summary} / 이어서: ${b.summary}`, diff_lines: (a.diff_lines || 0) + (b.diff_lines || 0), diff_files: (a.diff_files || 0) + (b.diff_files || 0) }
+  return { ...a, verdict: b.verdict, files: [...new Set([...(a.files || []), ...(b.files || [])])], commits: [...(a.commits || []), ...(b.commits || [])], req_map: [...byItem.values()], blockers: b.blockers || [], commands: [...(a.commands || []), ...(b.commands || [])], summary: `${a.summary} / continued: ${b.summary}`, diff_lines: (a.diff_lines || 0) + (b.diff_lines || 0), diff_files: (a.diff_files || 0) + (b.diff_files || 0) }
 }
 
 async function unit(t, L) {
-  const PN = L.peers.length > 0 ? `\n[병렬 묶음 ${t.group}] 이 단위는 ${L.peers.join('·')} 단위와 동시에 돈다. 지시가 정한 자기 경로·자기 파일만 만들고 고친다.` : ''
+  const PN = L.peers.length > 0 ? `\n[Parallel Group ${t.group}] Running concurrently with unit(s) ${L.peers.join(', ')}. Create and edit strictly your own assigned paths and files.` : ''
   const prior = reviews.map(r => ({ id: r.id, verdict: r.impl && r.impl.verdict, summary: r.impl && r.impl.summary, smoke: r.smoke ? { verdict: r.smoke.verdict, summary: r.smoke.summary, blockers: r.smoke.blockers } : null }))
-  const ctx = prior.length > 0 ? `\n[앞 단계·앞 단위 요약] ${JSON.stringify(prior)}` : ''
+  const ctx = prior.length > 0 ? `\n[Prior Stage & Unit Summary] ${JSON.stringify(prior)}` : ''
   const ids = t.accept.map((_, i) => `(${i + 1})`)
   const acceptText = t.accept.map((s, i) => `(${i + 1}) ${s}`).join('\n')
   const unv = []
-  let impl = await agent(`${COMMON}${ctx}${PN}${factsBlock(L)}\n\n${t.prompt}\n\n수용 기준(번호마다 req_map 한 줄):\n${acceptText}\n\n${RET}`, opts(modelOf(t, 'impl'), effortOf(t, 'impl'), `impl:${t.id}`, 'Build', IMPL))
+  let impl = await agent(`${COMMON}${ctx}${PN}${factsBlock(L)}\n\n${t.prompt}\n\nAcceptance criteria (one req_map entry per number):\n${acceptText}\n\n${RET}`, opts(modelOf(t, 'impl'), effortOf(t, 'impl'), `impl:${t.id}`, 'Build', IMPL))
   const rec = { id: t.id, impl, cont: null, v: null, repair: null, reverify: null, reverifySkipped: false, smoke: null }
-  if (!impl) { L.halt = `${t.id} 구현 에이전트가 결과 없이 끝남 — 뒤 단위를 시작하지 않음`; L.rec = rec; log(L.halt); return rec }
+  if (!impl) { L.halt = `${t.id} implementation agent exited without result — halting downstream units`; L.rec = rec; log(L.halt); return rec }
   addFactL(L, `${t.id}/impl`, impl.guide_delta)
   const closed = new Set((impl.req_map || []).filter(r => r.status === 'done' || r.status === 'blocked').map(r => normItem(r.item)))
   const missing = ids.filter(i => !closed.has(i))
   if (missing.length > 0 && impl.verdict !== 'blocked') {
-    const cont = await agent(`${COMMON}${PN}${factsBlock(L)}\n\n[이어서 구현 — ${t.id} ${t.title}] 미완료 항목: ${missing.join(', ')}.\n원래 지시: ${t.prompt}\n수용 기준:\n${acceptText}\n앞 구현자 주장: ${JSON.stringify(claimsOf(impl))}\n\n${RET}`, opts(modelOf(t, 'impl-cont'), effortOf(t, 'impl-cont'), `impl-cont:${t.id}`, 'Build', IMPL))
+    const cont = await agent(`${COMMON}${PN}${factsBlock(L)}\n\n[Continue Implementation — ${t.id} ${t.title}] Remaining items: ${missing.join(', ')}.\nOriginal instructions: ${t.prompt}\nAcceptance criteria:\n${acceptText}\nPrior implementer claims: ${JSON.stringify(claimsOf(impl))}\n\n${RET}`, opts(modelOf(t, 'impl-cont'), effortOf(t, 'impl-cont'), `impl-cont:${t.id}`, 'Build', IMPL))
     rec.cont = cont
     if (cont) { addFactL(L, `${t.id}/impl-cont`, cont.guide_delta); impl = mergeImpl(impl, cont); rec.impl = impl }
   }
-  const v = await agent(`${COMMON}${factsBlock(L)}\n\n[독립 검증 — ${t.id} ${t.title}]\n${GOLDFISH}\n${VERIFY_RULE}\n수용 기준:\n${acceptText}\n작업 지시: ${t.prompt}\n구현자 주장: ${JSON.stringify(claimsOf(impl))}`, opts(modelOf(t, 'verify'), effortOf(t, 'verify'), `verify:${t.id}`, 'Build', VERIFY4))
+  const v = await agent(`${COMMON}${factsBlock(L)}\n\n[Independent Verification — ${t.id} ${t.title}]\n${GOLDFISH}\n${VERIFY_RULE}\nAcceptance criteria:\n${acceptText}\nWork instructions: ${t.prompt}\nImplementer claims: ${JSON.stringify(claimsOf(impl))}`, opts(modelOf(t, 'verify'), effortOf(t, 'verify'), `verify:${t.id}`, 'Build', VERIFY4))
   rec.v = v
-  if (!v) { L.halt = `${t.id} 검증 에이전트가 결과 없이 끝남 — 뒤 단위를 시작하지 않음`; L.rec = rec; log(L.halt); return rec }
+  if (!v) { L.halt = `${t.id} verification agent exited without result — halting downstream units`; L.rec = rec; log(L.halt); return rec }
   addFactL(L, `${t.id}/verify`, v.guide_delta)
   for (const x of v.decision_request || []) L.decisions.push(`${t.id}: ${x}`)
   for (const x of v.unverified || []) { const s = `${t.id}: ${x}`; unv.push(s); L.checks.push(s) }
   for (const x of v.note || []) L.notes.push(`${t.id}: ${x}`)
   if ((v.blocking || []).length > 0) {
-    const fix = await agent(`${COMMON}${PN}${factsBlock(L)}\n\n[수리 — ${t.id} ${t.title}] 차단 항목만 고친다.\n수용 기준:\n${acceptText}\n차단 항목: ${JSON.stringify(v.blocking)}\n${RET}`, opts(modelOf(t, 'repair'), effortOf(t, 'repair'), `repair:${t.id}`, 'Build', IMPL))
+    const fix = await agent(`${COMMON}${PN}${factsBlock(L)}\n\n[Repair — ${t.id} ${t.title}] Fix strictly the blocking items.\nAcceptance criteria:\n${acceptText}\nBlocking items: ${JSON.stringify(v.blocking)}\n${RET}`, opts(modelOf(t, 'repair'), effortOf(t, 'repair'), `repair:${t.id}`, 'Build', IMPL))
     rec.repair = fix
     if (fix) addFactL(L, `${t.id}/repair`, fix.guide_delta)
     const small = OPT.reverify_skip_small && fix && fix.verdict === 'done' && typeof fix.diff_lines === 'number' && fix.diff_lines <= 50 && typeof fix.diff_files === 'number' && fix.diff_files <= 3 && (fix.fail_to_pass || []).length > 0
     if (small) {
       rec.reverifySkipped = true
     } else if (fix) {
-      const v2 = await agent(`${COMMON}${factsBlock(L)}\n\n[독립 재검증 — ${t.id}]\n${GOLDFISH}\n${VERIFY_RULE}\n차단 항목: ${JSON.stringify(v.blocking)}\n수리 주장: ${JSON.stringify(claimsOf(fix))}`, opts(modelOf(t, 'reverify'), effortOf(t, 'reverify'), `reverify:${t.id}`, 'Build', VERIFY4))
+      const v2 = await agent(`${COMMON}${factsBlock(L)}\n\n[Independent Re-Verification — ${t.id}]\n${GOLDFISH}\n${VERIFY_RULE}\nBlocking items: ${JSON.stringify(v.blocking)}\nRepair claims: ${JSON.stringify(claimsOf(fix))}`, opts(modelOf(t, 'reverify'), effortOf(t, 'reverify'), `reverify:${t.id}`, 'Build', VERIFY4))
       rec.reverify = v2
       if (v2) {
         addFactL(L, `${t.id}/reverify`, v2.guide_delta)
         const nb = (v2.blocking || []).length
-        if (nb > 0) L.halt = `${t.id} 재검증에 차단 ${nb}건이 남음 — 뒤 단계를 시작하지 않음`
+        if (nb > 0) L.halt = `${t.id} has ${nb} remaining blocking item(s) after reverify — halting downstream stages`
       } else {
-        L.halt = `${t.id} 재검증 에이전트가 결과 없이 끝남 — 뒤 단계를 시작하지 않음`
+        L.halt = `${t.id} reverify agent exited without result — halting downstream stages`
       }
     } else {
-      L.halt = `${t.id} 수리 에이전트가 결과 없이 끝남 — 뒤 단위를 시작하지 않음`
+      L.halt = `${t.id} repair agent exited without result — halting downstream units`
     }
   }
-  if (impl.verdict === 'blocked' && t.stop_on_blocked && !L.halt) L.halt = `${t.id} 구현이 blocked — 뒤 단위를 시작하지 않음`
+  if (impl.verdict === 'blocked' && t.stop_on_blocked && !L.halt) L.halt = `${t.id} implementation blocked — halting downstream units`
   if (t.smoke && !L.halt) {
-    rec.smoke = await agent(`${COMMON}${factsBlock(L)}\n\n[smoke — ${t.id}] ${t.smoke}\n확인 항목: ${JSON.stringify(unv)}\n${RET_SMOKE}`, opts(modelOf(t, 'smoke'), effortOf(t, 'smoke'), `smoke:${t.id}`, 'Build', SMOKE))
+    rec.smoke = await agent(`${COMMON}${factsBlock(L)}\n\n[Smoke — ${t.id}] ${t.smoke}\nChecklist items: ${JSON.stringify(unv)}\n${RET_SMOKE}`, opts(modelOf(t, 'smoke'), effortOf(t, 'smoke'), `smoke:${t.id}`, 'Build', SMOKE))
     if (rec.smoke) addFactL(L, `${t.id}/smoke`, rec.smoke.guide_delta)
-    if (!rec.smoke) L.halt = `${t.id} smoke 결과 없음 — 멈춤`
-    else if (rec.smoke.budget_exceeded) L.halt = `${t.id} smoke가 예산을 넘음 — 마스터 판단 필요`
-    else if (t.stop_on_smoke_fail && (rec.smoke.verdict === 'fail' || rec.smoke.verdict === 'blocked')) L.halt = `${t.id} smoke ${rec.smoke.verdict} — 멈춤`
+    if (!rec.smoke) L.halt = `${t.id} smoke exited without result — halting`
+    else if (rec.smoke.budget_exceeded) L.halt = `${t.id} smoke exceeded resource/time budget — lead decision required`
+    else if (t.stop_on_smoke_fail && (rec.smoke.verdict === 'fail' || rec.smoke.verdict === 'blocked')) L.halt = `${t.id} smoke verdict=${rec.smoke.verdict} — halting`
   }
   L.rec = rec
   return rec
 }
 
 async function roundGate(g) {
-  if (stopped) { log(`${g.name}: 시작 안 함 — ${stopped}`); return null }
+  if (stopped) { log(`${g.name}: skipped — ${stopped}`); return null }
   const uniq = [...new Set(gateChecklist)]
-  const list = g.with_checklist ? `\n앞 단위 검증이 넘긴 확인 항목(${uniq.length}개): ${JSON.stringify(uniq)}` : ''
+  const list = g.with_checklist ? `\nChecklist items forwarded from unit verification (${uniq.length}): ${JSON.stringify(uniq)}` : ''
   const res = await agent(`${COMMON}${factsBlock()}\n\n${GATE_COMMON}\n\n[${g.name}] ${g.prompt}${list}\n${RET_GATE}`, opts(g.model || SPEC.default_model || 'haiku', g.effort || SPEC.default_effort || 'max', g.name, 'Gate', SMOKE))
-  if (!res) { stopped = `${g.name} 결과 없음 — 뒤 gate를 시작하지 않음`; return null }
+  if (!res) { stopped = `${g.name} exited without result — halting subsequent gates`; return null }
   addFact(g.name, `${res.verdict}: ${res.summary} ${res.guide_delta || ''}`, 2000)
-  if (g.stop_on_fail && res.verdict !== 'pass') stopped = `${g.name} 판정 ${res.verdict} — 멈춤`
+  if (g.stop_on_fail && res.verdict !== 'pass') stopped = `${g.name} verdict=${res.verdict} — halting`
   return res
 }
 
@@ -136,7 +136,7 @@ phase('Build')
 const runAll = (thunks) => (typeof parallel === 'function' ? parallel(thunks) : Promise.all(thunks.map(f => f())))
 for (let i = 0; i < UNITS.length;) {
   const t = UNITS[i]
-  if (stopped) { log(`${t.id}: 시작 안 함 — ${stopped}`); i++; continue }
+  if (stopped) { log(`${t.id}: skipped — ${stopped}`); i++; continue }
   if (t.group) {
     const batch = []
     while (i < UNITS.length && UNITS[i].group === t.group) batch.push(UNITS[i++])

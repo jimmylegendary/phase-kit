@@ -3,7 +3,7 @@ name: acme-core
 status: active
 role: worker
 runtime: antigravity
-description: "Acme 코어 엔진 및 계약 검증 세션"
+description: "Acme core engine and contract verification session"
 session:
   workspace_id: "ws_acme_core"
   agent_id: "agent_acme_core"
@@ -16,7 +16,7 @@ repos:
   - name: acme-contracts
     path: /srv/acme/repos/acme-contracts
     role: read_only
-    notes: "라운드 명세 authorized_work_repos 승인 시에만 일시 work 승격 허용"
+    notes: "Temporarily promotable to role=work only when approved via round authorized_work_repos"
   - name: acme-gateway
     path: /srv/acme/repos/acme-gateway
     role: read_only
@@ -28,4 +28,4 @@ test_commands:
     cmd: "cd /srv/acme/repos/acme-core && pytest -q"
 evidence_root: /tmp/acme-core-evidence
 rules:
-  - "acme-core 저장소만 수정하며 acme-gateway 영역은 읽기 전용으로 참조한다."
+  - "Modify only acme-core (plus explicitly promoted contract repos) and treat acme-gateway as read-only reference."

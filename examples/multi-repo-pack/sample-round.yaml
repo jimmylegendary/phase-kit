@@ -1,17 +1,17 @@
 meta:
   name: acme-core-p1-r1
-  description: "Acme 코어 페이지네이션 검증 및 계약 스키마 동기화"
+  description: "Acme core pagination cursor verification and contract schema sync"
 profile: acme-core
 decisions_ref: "/srv/acme/audit-ledger/DECISIONS.md#D-01"
 authorized_work_repos:
   - acme-contracts
 units:
   - id: U1
-    title: "페이지네이션 커서 검증기 구현"
+    title: "Implement pagination cursor signature validator"
     accept:
-      - "acme-core에 커서 서명 검증 함수를 추가하고 pytest-core 통과"
-      - "승격된 acme-contracts에 커서 스키마 필드를 동기화하고 커밋"
-    prompt: "acme-core와 acme-contracts에서 커서 검증 로직과 스키마를 함께 갱신하고 명시 경로로 커밋하라."
+      - "Add cursor signature verification helper in acme-core and pass pytest-core"
+      - "Sync cursor schema fields in promoted acme-contracts and commit cleanly"
+    prompt: "Update cursor validation logic in acme-core alongside the contract schema in acme-contracts, committing modified files by explicit path."
     smoke: "cd /srv/acme/repos/acme-core && pytest -q"
     stop_on_blocked: true
 gates:

@@ -1,7 +1,7 @@
-"""ExecutorAdapter 인터페이스 및 실행자 중립 발주·영수증 데이터 구조.
+"""ExecutorAdapter interface and executor-neutral dispatch plan and receipt data structures.
 
-코어 컴파일러(phase_kit.compiler)가 만든 CompiledRoundIR을 입력받아 각 실행 backend
-(managed-worker, standing-worker, workflow-js, local-bench, harness-bundle)에 맞는 발주 계획·번들을 생성한다.
+Consumes CompiledRoundIR produced by phase_kit.compiler and emits dispatch plans or replayable bundles
+for each execution backend (managed-worker, standing-worker, workflow-js, local-bench, harness-bundle).
 """
 from __future__ import annotations
 
@@ -125,18 +125,18 @@ def validate_worker_against_routing(
     candidate_model: str,
     routing_policy: RoutingPolicy | None,
 ) -> None:
-    """팩에 routing_policy가 선언된 경우에만 금지 패턴 검사를 수행한다(기본 None일 때는 제한 없음)."""
+    """Enforce forbidden model patterns only when the project pack explicitly declares a routing_policy."""
     if routing_policy is None:
         return
     for pat in routing_policy.forbidden_patterns:
         if fnmatch.fnmatch(candidate_model, pat) or pat in candidate_model:
             raise ValueError(
-                f"라우팅 정책 위반: 모델 '{candidate_model}'은(는) 금지 패턴('{pat}')에 해당합니다"
+                f"Routing policy violation: model '{candidate_model}' matches forbidden pattern '{pat}'"
             )
 
 
 class ExecutorAdapter(abc.ABC):
-    """모든 실행자 backend(Managed Worker, Standing Worker, Workflow JS, Local Bench, Harness Bundle)의 공통 어댑터 인터페이스."""
+    """Abstract adapter interface shared across all execution backends."""
 
     name: str = "abstract"
 

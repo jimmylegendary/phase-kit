@@ -1,4 +1,4 @@
-"""{{이름}} 자리표 채우기 — 보고 양식·감시 프롬프트 렌더링 도구."""
+"""Strict {{placeholder}} renderer for report templates and monitor prompts."""
 from __future__ import annotations
 
 import argparse
@@ -16,7 +16,7 @@ KEY_RE = re.compile(r"[a-z0-9_]+")
 
 
 class TemplateError(ValueError):
-    """채우기 오류(한국어)."""
+    """Raised when template rendering fails due to missing, extra, or invalid placeholder values."""
 
 
 def placeholders(text: str) -> list[str]:
@@ -25,7 +25,7 @@ def placeholders(text: str) -> list[str]:
 
 def _as_text(key: str, value: Any) -> str:
     if value is None:
-        raise TemplateError(f"값이 비어 있습니다(None): {key} — 모르는 값은 지어내지 말고 '모름(이유)'처럼 글로 적어 주세요")
+        raise TemplateError(f"Empty value (None) for placeholder '{key}' — pass an explicit note such as 'unknown (reason)' rather than None")
     if isinstance(value, str):
         return value
     if isinstance(value, bool):
@@ -41,9 +41,9 @@ def fill(text: str, mapping: Mapping[str, Any], allow_extra: bool = False) -> st
     extra = [k for k in mapping if k not in used]
     problems = []
     if missing:
-        problems.append("빠진 값이 있습니다: " + ", ".join(missing) + " — 템플릿의 자리표에 값을 주세요")
+        problems.append("Missing placeholder values: " + ", ".join(missing))
     if extra and not allow_extra:
-        problems.append("쓰지 않는 값이 있습니다: " + ", ".join(map(str, extra)) + " — 템플릿에 없는 이름입니다(--allow-extra로 허용)")
+        problems.append("Unused extra keys: " + ", ".join(map(str, extra)) + " (pass --allow-extra to permit)")
     if problems:
         raise TemplateError(" / ".join(problems))
     values = {k: _as_text(k, mapping[k]) for k in used}
@@ -53,7 +53,7 @@ def fill(text: str, mapping: Mapping[str, Any], allow_extra: bool = False) -> st
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str):
         self.print_usage(sys.stderr)
-        sys.stderr.write(f"오류: 인자가 잘못됐습니다 — {message}\n")
+        sys.stderr.write(f"error: invalid arguments — {message}\n")
         raise SystemExit(EXIT_INPUT)
 
 
@@ -63,24 +63,24 @@ def _read_template(path: str) -> str:
             return sys.stdin.read()
         return Path(path).read_text(encoding="utf-8")
     except FileNotFoundError:
-        raise TemplateError(f"템플릿 파일이 없습니다: {path}") from None
+        raise TemplateError(f"Template file not found: {path}") from None
     except (OSError, UnicodeDecodeError) as e:
-        raise TemplateError(f"템플릿을 읽을 수 없습니다: {path} ({e})") from None
+        raise TemplateError(f"Could not read template file: {path} ({e})") from None
 
 
 def _read_json_values(path: str) -> dict[str, Any]:
     try:
         raw = Path(path).read_text(encoding="utf-8")
     except FileNotFoundError:
-        raise TemplateError(f"--from-json 파일이 없습니다: {path}") from None
+        raise TemplateError(f"--from-json file not found: {path}") from None
     except (OSError, UnicodeDecodeError) as e:
-        raise TemplateError(f"--from-json 파일을 읽을 수 없습니다: {path} ({e})") from None
+        raise TemplateError(f"Could not read --from-json file: {path} ({e})") from None
     try:
         data = json.loads(raw)
     except ValueError as e:
-        raise TemplateError(f"--from-json 파일이 JSON이 아닙니다: {path} ({e})") from None
+        raise TemplateError(f"--from-json file is not valid JSON: {path} ({e})") from None
     if not isinstance(data, dict):
-        raise TemplateError(f"--from-json 파일은 JSON 객체여야 합니다(키: 값): {path}")
+        raise TemplateError(f"--from-json root must be a JSON object: {path}")
     return data
 
 
@@ -88,10 +88,10 @@ def _parse_pairs(pairs: list[str]) -> dict[str, str]:
     out: dict[str, str] = {}
     for p in pairs:
         if "=" not in p:
-            raise TemplateError(f"key=value 꼴이 아닙니다: {p}")
+            raise TemplateError(f"Expected key=value pair, got: {p}")
         k, v = p.split("=", 1)
         if not KEY_RE.fullmatch(k):
-            raise TemplateError(f"키 이름이 형식([a-z0-9_]+)이 아닙니다: {k}")
+            raise TemplateError(f"Invalid placeholder key name (expected [a-z0-9_]+): {k}")
         out[k] = v
     return out
 
@@ -102,13 +102,15 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(encoding="utf-8")
         except (AttributeError, ValueError, OSError):
             pass
-    ap = _Parser(prog="python -m phase_kit.render",
-                 description="템플릿의 {{이름}} 자리표를 채워 stdout에 쓴다. 종료 0 성공 · 3 입력 오류.")
-    ap.add_argument("template", help="템플릿 파일 경로(-는 표준입력)")
-    ap.add_argument("pairs", nargs="*", help="key=value (여러 개)")
-    ap.add_argument("--from-json", dest="from_json", help="값을 담은 JSON 객체 파일")
-    ap.add_argument("--allow-extra", action="store_true", help="템플릿에 없는 키가 있어도 오류로 보지 않음")
-    ap.add_argument("--list", action="store_true", help="채우지 않고 템플릿의 자리표 이름만 한 줄씩 씀")
+    ap = _Parser(
+        prog="python -m phase_kit.render",
+        description="Fill {{name}} placeholders in a template and write to stdout. Exit 0 on success, 3 on input error.",
+    )
+    ap.add_argument("template", help="Path to template file ('-' for stdin)")
+    ap.add_argument("pairs", nargs="*", help="key=value pairs")
+    ap.add_argument("--from-json", dest="from_json", help="JSON object file containing key/value pairs")
+    ap.add_argument("--allow-extra", action="store_true", help="Allow extra keys not present in the template")
+    ap.add_argument("--list", action="store_true", help="List placeholder names in the template one per line without rendering")
     args = ap.parse_intermixed_args(argv)
     try:
         text = _read_template(args.template)
@@ -121,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
         values.update(_parse_pairs(args.pairs))
         sys.stdout.write(fill(text, values, allow_extra=args.allow_extra))
     except TemplateError as e:
-        sys.stderr.write(f"오류: {e}\n")
+        sys.stderr.write(f"error: {e}\n")
         return EXIT_INPUT
     return EXIT_OK
 

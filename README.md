@@ -7,7 +7,7 @@
 <!-- Language Switcher Banner -->
 <p align="center">
   <a href="./README.md"><img src="https://img.shields.io/badge/Language-English_(Default)-0284C7?style=for-the-badge" alt="English (Default)"/></a>
-  <a href="./README.ko.md"><img src="https://img.shields.io/badge/%EC%96%B8%EC%96%B4-%ED%95%9C%EA%B5%AD%EC%96%B4_(Korean)-1E293B?style=for-the-badge" alt="한국어 (Korean)"/></a>
+  <a href="./README.ko.md"><img src="https://img.shields.io/badge/Language-Korean_(KR)-1E293B?style=for-the-badge" alt="Korean Documentation"/></a>
 </p>
 
 <!-- Validation & Runtime Status Badges -->
@@ -293,7 +293,7 @@ phase-kit/
 │   └── check.sh                      # Zero-skip pytest + Node syntax validation gate
 ├── SKILL.md                          # Compiled default universal phase orchestration skill
 ├── README.md                         # English documentation (default)
-└── README.ko.md                      # Korean documentation (한국어 문서)
+└── README.ko.md                      # Korean documentation
 ```
 
 ---

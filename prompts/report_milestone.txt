@@ -1,50 +1,50 @@
-## 이정표 — {{milestone_title}} ({{finished_at}})
+## Milestone — {{milestone_title}} ({{finished_at}})
 
-한 줄 결론: {{headline}}
+Headline: {{headline}}
 
-### 계획 기준 표
-계획 파일: [{{plan_md_name}}]({{plan_md}})
+### Plan Baseline Table
+Plan file: [{{plan_md_name}}]({{plan_md}})
 
-| ID | task(무엇을 하는 일인지 먼저, 코드명은 괄호) | 최초 예상 | 현재 예상 | 실제 |
+| ID | Task (Outcome First, Code Identifier in Parentheses) | Initial Est. | Current Est. | Actual |
 |---|---|---|---|---|
 {{plan_rows}}
 
-### 단위별 결과
-| 단위 | 판정(verdict) | 수용(완료/전체) | 커밋 | 검증 차단 | 수리 | 재검증 | smoke |
+### Results by Unit
+| Unit | Verdict | Acceptance (Done/Total) | Commits | Verify Blockers | Repair | Reverify | Smoke |
 |---|---|---|---|---|---|---|---|
 {{unit_rows}}
 
-### 마스터가 직접 확인한 것
-| 확인 | 결과 |
+### Directly Verified by Lead
+| Check | Result |
 |---|---|
-| diff stat | {{master_diff_stat}} |
-| 검증자가 꼽은 위험 지점 | {{master_risky_spots}} |
-| 핵심 주장 1~2개 | {{master_key_claims}} |
+| Diff Stat | {{master_diff_stat}} |
+| Verifier Risky Spots | {{master_risky_spots}} |
+| Key Claims (1-2) | {{master_key_claims}} |
 
-### 워커가 보고한 것 (마스터가 아직 확인하지 않음)
+### Reported by Workers (Not Yet Verified by Lead)
 {{worker_reported}}
 
-### 결정 요청 (마스터 결정)
-| # | 출처 | 무엇을 정하나 | 선택지 | 추천 | 마스터 결정 |
+### Decision Requests (Master Decisions)
+| # | Source | Decision Needed | Options | Recommendation | Master Decision |
 |---|---|---|---|---|---|
 {{decision_rows}}
 
-### 다음으로 넘기는 실제 확인 항목
+### Live Checks Forwarded to Next Stage
 {{next_real_checks}}
 
-### 단계별 시간 (에이전트 기록 타임스탬프 기준)
-| 에이전트(단계:단위) | 모델 | 상태 | 분 | 토큰 |
+### Stage Durations (From Agent Journal Timestamps)
+| Agent (Stage:Unit) | Model | State | Minutes | Tokens |
 |---|---|---|---|---|
 {{stage_time_rows}}
 
-### 한도 판정
-| 한도 | 기준 | 지금 | 판정 |
+### Time Limit Verdicts
+| Scope | Rule | Current | Verdict |
 |---|---|---|---|
-| 전체 한도 | {{bundle_limit_rule}} | {{bundle_limit_now}} | {{bundle_limit_verdict}} |
-| 개별 task 한도(1단 경고·2단 정지) | {{task_limit_rule}} | {{task_limit_now}} | {{task_limit_verdict}} |
+| Bundle Deadline | {{bundle_limit_rule}} | {{bundle_limit_now}} | {{bundle_limit_verdict}} |
+| Per-Task Limits (Tier-1 Warn / Tier-2 Stop) | {{task_limit_rule}} | {{task_limit_now}} | {{task_limit_verdict}} |
 
-### 다음 할 일
+### Next Steps
 {{next_steps}}
 
-### 근거 파일
+### Evidence Files
 {{evidence_links}}

@@ -3,7 +3,7 @@ name: atlas-eval
 status: active
 role: master
 runtime: antigravity
-description: "Atlas 벤치마크·평가 하니스 서브패키지 담당 세션"
+description: "Atlas benchmark and evaluation harness subpackage session"
 session:
   workspace_id: "ws_atlas_eval"
   agent_id: "agent_atlas_eval"
@@ -27,4 +27,4 @@ test_commands:
     cmd: "pytest -q tests/eval"
 evidence_root: /tmp/atlas-eval-evidence
 rules:
-  - "판정용 평가 하니스만 수정하며 packages/engine/ 코드는 직접 수정하지 않는다."
+  - "Modify strictly the evaluation harness and never edit packages/engine/ directly."

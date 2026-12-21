@@ -1,6 +1,6 @@
-"""상시 워커 sidecar 실행자 어댑터 (control_script·승인 워커·스키마 접두사를 팩 설정으로 파라미터화).
+"""Standing-worker sidecar executor adapter (parameterizes control_script, approved workers, and schema prefix via pack.yaml).
 
-워커 보고(worker_verdict)와 리더 직접 수용(root_acceptance)을 불변 SHA-256 매니페스트로 분리한다.
+Separates worker-reported verdicts (worker_verdict) from lead empirical acceptance (root_acceptance) via SHA-256 hashed manifests.
 """
 from __future__ import annotations
 
@@ -24,16 +24,16 @@ class StandingWorkerAdapter(ExecutorAdapter):
     def _cfg(self, ir: CompiledRoundIR):
         if ir.pack.standing_worker is None:
             raise ValueError(
-                f"팩 '{ir.pack.name}'에 standing_worker 설정(control_script·approved_workers)이 없어 standing-worker 어댑터를 쓸 수 없습니다"
+                f"Pack '{ir.pack.name}' does not define a standing_worker configuration (control_script, approved_workers)"
             )
         return ir.pack.standing_worker
 
     def prepare_prereview(self, ir: CompiledRoundIR) -> DispatchPlan:
         cfg = self._cfg(ir)
         prompt = (
-            f"[금붕어 사전 검토 — 상시 워커 경로] 라운드 {ir.spec['meta']['name']} (프로필 {ir.profile['name']})\n\n"
+            f"[Goldfish Pre-Review — Standing Worker Path] Round {ir.spec['meta']['name']} (profile {ir.profile['name']})\n\n"
             f"{ir.common}\n\n"
-            + "\n".join(f"- {u['id']}: {u['title']} ({len(u['accept'])}개 수용 항목)" for u in ir.spec["units"])
+            + "\n".join(f"- {u['id']}: {u['title']} ({len(u['accept'])} acceptance items)" for u in ir.spec["units"])
             + "\n"
         )
         return DispatchPlan(
@@ -59,7 +59,7 @@ class StandingWorkerAdapter(ExecutorAdapter):
         cfg = self._cfg(ir)
         matches = [u for u in ir.spec["units"] if u["id"] == unit_id]
         if not matches:
-            raise ValueError(f"단위 '{unit_id}'가 명세에 없습니다")
+            raise ValueError(f"Unit '{unit_id}' not found in round spec")
         unit = matches[0]
         rcpt = (
             guards.validate_receipt_path_outside_repos(receipt_path, ir.profile)
@@ -68,11 +68,11 @@ class StandingWorkerAdapter(ExecutorAdapter):
         )
         accept_lines = "\n".join(f"({i}) {a}" for i, a in enumerate(unit["accept"], 1))
         prompt = (
-            f"[상시 승인 워커 작업 — {ir.spec['meta']['name']} / {unit['id']}]\n"
+            f"[Standing Approved Worker Assignment — {ir.spec['meta']['name']} / {unit['id']}]\n"
             f"{ir.common}\n\n"
             f"{unit['prompt'].strip()}\n\n"
-            f"수용 기준:\n{accept_lines}\n\n"
-            f"결과 JSON 경로(worker_verdict 전용, Root 수용과 분리): {rcpt}\n"
+            f"Acceptance criteria:\n{accept_lines}\n\n"
+            f"Result JSON path (worker_verdict only, separated from root acceptance): {rcpt}\n"
         )
         return DispatchPlan(
             adapter=self.name,
@@ -101,14 +101,14 @@ class StandingWorkerAdapter(ExecutorAdapter):
         cfg = self._cfg(ir)
         workers = workers_sidecar.get("workers")
         if not isinstance(workers, list) or not workers:
-            raise ValueError("workers sidecar에 workers 목록이 필요합니다")
+            raise ValueError("workers sidecar requires a non-empty 'workers' list")
         for w in workers:
             wid = w.get("worker_id")
             wmodel = w.get("model")
             if cfg.approved_workers and wid not in cfg.approved_workers:
-                raise ValueError(f"미승인 상시 워커 ID: {wid}")
+                raise ValueError(f"Unapproved standing worker ID: {wid}")
             if cfg.approved_models and wmodel not in cfg.approved_models:
-                raise ValueError(f"미승인 상시 워커 모델: {wmodel}")
+                raise ValueError(f"Unapproved standing worker model: {wmodel}")
 
         output_dir.mkdir(parents=True, exist_ok=True)
         jobs: list[dict[str, Any]] = []

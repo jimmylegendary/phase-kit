@@ -1,4 +1,4 @@
-"""실행자 어댑터 레지스트리."""
+"""Pluggable executor adapter registry."""
 from __future__ import annotations
 
 from phase_kit.executors.base import DispatchPlan, ExecutorAdapter, NormalizedReceipt, QuotaSnapshot, WorkerTarget
@@ -25,7 +25,7 @@ def get_adapter(name: str) -> ExecutorAdapter:
     cls = _ADAPTERS.get(name)
     if cls is None:
         known = ", ".join(available_adapters())
-        raise KeyError(f"알 수 없는 실행자 어댑터 '{name}'입니다 (가능: {known})")
+        raise KeyError(f"Unknown executor adapter '{name}' (available: {known})")
     return cls()
 
 

@@ -1,4 +1,4 @@
-"""계획 YAML — 확인(check)·예상 계산·PLAN.md 표(table·write)·줄 단위 상태 갱신(set-status)·승인(approve)."""
+"""Phase plan YAML validator, schedule estimator, Markdown table renderer, line-preserving status updater, and approval lock CLI."""
 from __future__ import annotations
 
 import copy
@@ -95,16 +95,16 @@ def read_yaml_file(path) -> object:
     try:
         text = p.read_text(encoding="utf-8")
     except FileNotFoundError:
-        raise PlanError([f"계획 파일이 없습니다: {p}"]) from None
+        raise PlanError([f"Plan file not found: {p}"]) from None
     except OSError as exc:
-        raise PlanError([f"계획 파일을 읽지 못했습니다: {p} ({exc.strerror or exc})"]) from None
+        raise PlanError([f"Could not read plan file: {p} ({exc.strerror or exc})"]) from None
     try:
         return yaml.safe_load(text)
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
-        where = f" (줄 {mark.line + 1})" if mark is not None else ""
+        where = f" (line {mark.line + 1})" if mark is not None else ""
         problem = getattr(exc, "problem", None) or str(exc).splitlines()[0]
-        raise PlanError([f"YAML 문법 오류{where}: {problem}"]) from None
+        raise PlanError([f"YAML syntax error{where}: {problem}"]) from None
 
 
 def _opt_time(value, field_name: str, errors: list[str]) -> datetime | None:
@@ -121,101 +121,101 @@ def parse_plan(data, path: Path | None = None) -> tuple[Plan | None, list[str], 
     errors: list[str] = []
     warnings: list[str] = []
     if not isinstance(data, dict):
-        return None, ["계획 파일 최상위는 칸(key: 값)들의 모음이어야 합니다"], warnings
+        return None, ["Plan file top-level value must be a key-value mapping"], warnings
 
     for key in data:
         if key not in TOP_KEYS:
-            warnings.append(f"알 수 없는 최상위 칸 '{key}'은(는) 무시합니다")
+            warnings.append(f"Ignoring unknown top-level key '{key}'")
 
     if "schema_version" not in data:
-        errors.append("schema_version 칸이 없습니다 (값: 1)")
+        errors.append("Missing required key 'schema_version' (expected 1)")
     elif data["schema_version"] != SCHEMA_VERSION or isinstance(data["schema_version"], bool):
-        errors.append(f"지원하지 않는 schema_version {data['schema_version']!r} — {SCHEMA_VERSION}만 읽을 수 있습니다")
+        errors.append(f"Unsupported schema_version {data['schema_version']!r} — only version {SCHEMA_VERSION} is supported")
 
     bundle = data.get("bundle")
     if not isinstance(bundle, str) or not bundle.strip():
-        errors.append("bundle 칸(묶음 이름, 문자열)이 없습니다")
+        errors.append("Missing required key 'bundle' (non-empty string)")
 
     t0 = None
     if "t0" not in data or data["t0"] is None:
-        errors.append("t0 칸(승인 시각, ISO 8601 + 시간대)이 없습니다")
+        errors.append("Missing required key 't0' (approval timestamp in ISO 8601 with timezone)")
     else:
         t0 = _opt_time(data["t0"], "t0", errors)
 
     approved = data.get("approved_total_h")
     if approved is not None and (not _is_num(approved) or approved <= 0):
-        errors.append(f"approved_total_h는 0보다 큰 숫자여야 합니다 (받은 값: {approved!r})")
+        errors.append(f"approved_total_h must be a number greater than 0 (got {approved!r})")
         approved = None
 
     wait = data.get("approval_wait_h")
     if wait is None:
         wait = 0.0
     elif not _is_num(wait) or wait < 0:
-        errors.append(f"approval_wait_h는 0 이상의 숫자여야 합니다 (받은 값: {wait!r})")
+        errors.append(f"approval_wait_h must be a non-negative number (got {wait!r})")
         wait = 0.0
 
     runs = data.get("current_runs")
     if runs is None:
         runs = []
     elif not isinstance(runs, list) or not all(isinstance(r, str) and r.strip() for r in runs):
-        errors.append("current_runs는 run id 또는 기록 폴더 경로 문자열의 목록이어야 합니다")
+        errors.append("current_runs must be a list of non-empty run ID or run directory strings")
         runs = []
 
     raw_tasks = data.get("tasks")
     tasks: list[Task] = []
     if not isinstance(raw_tasks, list) or not raw_tasks:
-        errors.append("tasks 칸(task 목록)이 비어 있거나 없습니다")
+        errors.append("'tasks' must be a non-empty list of task entries")
         raw_tasks = []
 
     seen: dict[str, int] = {}
     for i, raw in enumerate(raw_tasks):
         tag = f"tasks[{i}]"
         if not isinstance(raw, dict):
-            errors.append(f"{tag}: task는 칸(key: 값)들의 모음이어야 합니다")
+            errors.append(f"{tag}: task entry must be a key-value mapping")
             continue
         tid = raw.get("id")
         if isinstance(tid, str) and tid.strip():
             tag = f"task {tid}"
         for key in raw:
             if key not in TASK_KEYS:
-                warnings.append(f"{tag}: 알 수 없는 칸 '{key}'은(는) 무시합니다")
+                warnings.append(f"{tag}: ignoring unknown key '{key}'")
         missing = [k for k in TASK_REQUIRED if raw.get(k) is None]
         for k in missing:
-            errors.append(f"{tag}: 필수 칸 '{k}'이(가) 없습니다")
+            errors.append(f"{tag}: missing required key '{k}'")
         if "id" not in missing:
             if not isinstance(tid, str) or not tid.strip():
-                errors.append(f"{tag}: id는 비어 있지 않은 문자열이어야 합니다 (받은 값: {tid!r})")
+                errors.append(f"{tag}: id must be a non-empty string (got {tid!r})")
                 tid = None
             elif tid in seen:
-                errors.append(f"id '{tid}'가 중복입니다 (tasks[{seen[tid]}]와 tasks[{i}])")
+                errors.append(f"Duplicate task id '{tid}' (tasks[{seen[tid]}] and tasks[{i}])")
             else:
                 seen[tid] = i
         for k in ("title", "model", "status"):
             if k not in missing and (not isinstance(raw[k], str) or not raw[k].strip()):
-                errors.append(f"{tag}: {k}는 비어 있지 않은 문자열이어야 합니다 (받은 값: {raw[k]!r})")
+                errors.append(f"{tag}: {k} must be a non-empty string (got {raw[k]!r})")
         hours = raw.get("hours")
         if "hours" not in missing and (not _is_num(hours) or hours <= 0):
-            errors.append(f"{tag}: hours는 0보다 큰 숫자여야 합니다 (받은 값: {hours!r})")
+            errors.append(f"{tag}: hours must be a number greater than 0 (got {hours!r})")
             hours = None
         where = raw.get("where")
         if "where" not in missing and where not in WHERE_VALUES:
-            errors.append(f"{tag}: where는 {' | '.join(WHERE_VALUES)} 중 하나여야 합니다 (받은 값: {where!r})")
+            errors.append(f"{tag}: where must be one of {' | '.join(WHERE_VALUES)} (got {where!r})")
             where = None
         deps = raw.get("depends_on")
         if deps is not None and (not isinstance(deps, list) or not all(isinstance(d, str) for d in deps)):
-            errors.append(f"{tag}: depends_on은 task id 문자열의 목록이어야 합니다 (받은 값: {deps!r})")
+            errors.append(f"{tag}: depends_on must be a list of task ID strings (got {deps!r})")
             deps = None
         units = raw.get("units")
         if units is None:
             units = []
         elif not isinstance(units, list) or not all(isinstance(u, str) and u.strip() for u in units):
-            errors.append(f"{tag}: units는 단위 id·gate 이름 문자열의 목록이어야 합니다 (받은 값: {units!r})")
+            errors.append(f"{tag}: units must be a list of non-empty unit ID / gate name strings (got {units!r})")
             units = []
         real_runs: list[RealRun] = []
         raw_runs = raw.get("real_runs")
         if raw_runs is not None:
             if not isinstance(raw_runs, list):
-                errors.append(f"{tag}: real_runs는 {{what, count, minutes}}의 목록이어야 합니다")
+                errors.append(f"{tag}: real_runs must be a list of {{what, count, minutes}} mappings")
             else:
                 for j, rr in enumerate(raw_runs):
                     if (isinstance(rr, dict) and isinstance(rr.get("what"), str) and rr["what"].strip()
@@ -223,16 +223,16 @@ def parse_plan(data, path: Path | None = None) -> tuple[Plan | None, list[str], 
                             and _is_num(rr.get("minutes")) and rr["minutes"] > 0):
                         real_runs.append(RealRun(rr["what"], rr["count"], rr["minutes"]))
                     else:
-                        errors.append(f"{tag}: real_runs[{j}]은 what(문자열)·count(>0)·minutes(>0)가 모두 있어야 합니다")
+                        errors.append(f"{tag}: real_runs[{j}] requires non-empty 'what' string, count > 0, and minutes > 0")
         started = _opt_time(raw.get("started"), f"{tag}.started", errors)
         finished = _opt_time(raw.get("finished"), f"{tag}.finished", errors)
         if started and finished and finished < started:
-            errors.append(f"{tag}: finished({tu.fmt_human(finished)})가 started({tu.fmt_human(started)})보다 앞입니다")
+            errors.append(f"{tag}: finished ({tu.fmt_human(finished)}) is earlier than started ({tu.fmt_human(started)})")
         t_wait = raw.get("approval_wait_h")
         if t_wait is None:
             t_wait = 0.0
         elif not _is_num(t_wait) or t_wait < 0:
-            errors.append(f"{tag}: approval_wait_h는 0 이상의 숫자여야 합니다 (받은 값: {t_wait!r})")
+            errors.append(f"{tag}: approval_wait_h must be >= 0 (got {t_wait!r})")
             t_wait = 0.0
         if isinstance(tid, str) and isinstance(hours, (int, float)) and where is not None and not missing:
             tasks.append(Task(
@@ -249,30 +249,30 @@ def parse_plan(data, path: Path | None = None) -> tuple[Plan | None, list[str], 
         resolved = []
         for d in deps:
             if d == t.id:
-                errors.append(f"task {t.id}: 자기 자신에 의존합니다")
+                errors.append(f"task {t.id}: depends on itself")
             elif d not in ids:
                 if len(tasks) == len(raw_tasks):
-                    errors.append(f"task {t.id}: 없는 의존 '{d}' — depends_on에는 tasks에 있는 id만 쓸 수 있습니다")
+                    errors.append(f"task {t.id}: unknown dependency '{d}' — depends_on must reference declared task IDs")
             else:
                 resolved.append(d)
         graph[t.id] = resolved
     cycle = _find_cycle(graph)
     if cycle:
-        errors.append("순환 의존: " + " → ".join(cycle))
+        errors.append("Dependency cycle detected: " + " -> ".join(cycle))
 
     for t in tasks:
         total_min = sum(r.count * r.minutes for r in t.real_runs)
         if t.real_runs and total_min > t.hours * 60 + 1e-9:
-            detail = " + ".join(f"{r.what} {tu.fmt_num(r.count)}회×{tu.fmt_num(r.minutes)}분" for r in t.real_runs)
+            detail = " + ".join(f"{r.what} {tu.fmt_num(r.count)}x{tu.fmt_num(r.minutes)}m" for r in t.real_runs)
             warnings.append(
-                f"task {t.id}: 실제 실행 합 {tu.fmt_num(total_min)}분({detail})이 계획 소요 "
-                f"{tu.fmt_num(t.hours * 60)}분({tu.fmt_hours(t.hours)})을 넘습니다 — 실제 실행 횟수를 예상 시간에 넣으세요")
+                f"task {t.id}: sum of real_runs ({tu.fmt_num(total_min)}m: {detail}) exceeds planned duration "
+                f"{tu.fmt_num(t.hours * 60)}m ({tu.fmt_hours(t.hours)}) — include heavy test runtimes in task hours")
 
     owner: dict[str, str] = {}
     for t in tasks:
         for u in t.units:
             if u in owner and owner[u] != t.id:
-                warnings.append(f"unit '{u}'이(가) task {owner[u]}와 {t.id}에 모두 걸려 있습니다 — 판정이 겹칩니다")
+                warnings.append(f"unit '{u}' is mapped to both task {owner[u]} and {t.id} — status attribution will overlap")
             owner.setdefault(u, t.id)
 
     if errors:
@@ -380,18 +380,18 @@ def render_limit_line(plan: Plan, pol: policy_mod.PhasePolicy | None = None) -> 
     approved = plan.approved_total_h is not None
     wait = plan.approval_wait_h
     deadline = limits.bundle_deadline(plan.t0, total, wait, active_pol)
-    total_txt = tu.fmt_hours(total) + ("(승인 고정)" if approved else "")
+    total_txt = tu.fmt_hours(total) + (" (locked)" if approved else "")
     wait_part = f" + {tu.fmt_hours(wait)}" if wait else ""
-    line = f"전체 한도: T0 + {total_txt} + {grace}{wait_part} = {tu.fmt_human(deadline)} (승인 대기 {tu.fmt_hours(wait)} 제외)"
+    line = f"Bundle Deadline: T0 + {total_txt} + {grace}{wait_part} = {tu.fmt_human(deadline)} (excluding {tu.fmt_hours(wait)} approval wait)"
     if approved and abs(mk - total) > 1e-9:
-        line += f" — 현재 계획 합 {tu.fmt_hours(mk)}(승인값은 재계획으로 늘지 않음)"
+        line += f" — current makespan {tu.fmt_hours(mk)} (locked approved total never increases on re-plan)"
     return line
 
 
 def render_table(plan: Plan, pol: policy_mod.PhasePolicy | None = None) -> str:
     sched = compute_schedule(plan, pol)
     rows = [
-        "| ID | task | 담당 | 소요 | 예상 완료 | 1단 경고 | 2단 정지 | 상태 |",
+        "| ID | Task | Model | Est. | Planned Finish | Tier-1 Warn | Tier-2 Stop | Status |",
         "|---|---|---|---|---|---|---|---|",
     ]
     for s in sched:
@@ -415,8 +415,8 @@ def render_now_notes(plan: Plan, now: datetime, pol: policy_mod.PhasePolicy | No
     lim = bundle_limit(plan, now, pol)
     remaining = tu.hours_between(now, lim.deadline)
     lines.append(
-        f"기준 시각 {tu.fmt_human(now)}: 묶음 실효 경과 {tu.fmt_hours(lim.elapsed_h)} / 총 예상 {tu.fmt_hours(lim.total_h)} "
-        f"— {lim.judgement}, 전체 한도({tu.fmt_human(lim.deadline)})까지 {tu.fmt_hours(remaining)} 남음")
+        f"As of {tu.fmt_human(now)}: bundle effective elapsed {tu.fmt_hours(lim.elapsed_h)} / approved total {tu.fmt_hours(lim.total_h)} "
+        f"— {lim.judgement}, {tu.fmt_hours(remaining)} remaining before bundle deadline ({tu.fmt_human(lim.deadline)})")
     for s in compute_schedule(plan, pol):
         t = s.task
         if t.started is None or t.started > now:
@@ -424,10 +424,10 @@ def render_now_notes(plan: Plan, now: datetime, pol: policy_mod.PhasePolicy | No
         end = t.finished if (t.finished is not None and t.finished <= now) else now
         elapsed = tu.hours_between(t.started, end)
         verdict = limits.judge_task(t.hours, elapsed, t.approval_wait_h, pol)
-        state = "끝남" if end is t.finished else "진행 중"
+        state = "finished" if end is t.finished else "in-progress"
         lines.append(
-            f"- {t.id}: 시작 {tu.fmt_human(t.started)}, {state} 경과 {tu.fmt_hours(elapsed - t.approval_wait_h)} "
-            f"— {verdict} (1단 {tu.fmt_hours(s.warn_at_h)}·2단 {tu.fmt_hours(s.stop_at_h)})")
+            f"- {t.id}: started {tu.fmt_human(t.started)}, {state} elapsed {tu.fmt_hours(elapsed - t.approval_wait_h)} "
+            f"— {verdict} (tier-1 {tu.fmt_hours(s.warn_at_h)}, tier-2 {tu.fmt_hours(s.stop_at_h)})")
     return lines
 
 
@@ -456,15 +456,15 @@ def write_table(plan_path, md_path, pol: policy_mod.PhasePolicy | None = None) -
     try:
         data = md.read_bytes()
     except OSError as exc:
-        raise PlanError([f"PLAN.md를 읽지 못했습니다: {md} ({exc.strerror or exc})"]) from None
+        raise PlanError([f"Could not read Markdown file: {md} ({exc.strerror or exc})"]) from None
     begin, end = TABLE_BEGIN.encode(), TABLE_END.encode()
     if data.count(begin) != 1 or data.count(end) != 1:
         raise PlanError([
-            f"PLAN.md에 표지 {TABLE_BEGIN} / {TABLE_END} 가 한 쌍씩 있어야 합니다 "
-            f"(시작 {data.count(begin)}개, 끝 {data.count(end)}개) — 파일은 바꾸지 않았습니다"])
+            f"Markdown file must contain exactly one {TABLE_BEGIN} / {TABLE_END} marker pair "
+            f"(found begin={data.count(begin)}, end={data.count(end)}) — file left unchanged"])
     bi, ei = data.index(begin), data.index(end)
     if ei < bi:
-        raise PlanError(["PLAN.md의 끝 표지가 시작 표지보다 앞에 있습니다 — 파일은 바꾸지 않았습니다"])
+        raise PlanError(["End marker appears before begin marker in Markdown file — file left unchanged"])
     after_begin = bi + len(begin)
     nl = b"\r\n" if data[after_begin:after_begin + 2] == b"\r\n" else b"\n"
     body = nl.join(table.encode("utf-8").split(b"\n"))
@@ -504,15 +504,15 @@ def _split_value(rest: str) -> tuple[str, str]:
                     break
             i += 1
         else:
-            raise LineEditError("값이 여러 줄에 걸쳐 있어 줄 단위로 고칠 수 없습니다")
+            raise LineEditError("Multi-line quoted value cannot be updated via line-preserving edit")
         token, tail = s[:i + 1], s[i + 1:]
     else:
         m = re.search(r"\s+#", s)
         token, tail = (s[:m.start()], s[m.start():]) if m else (s, "")
         if token.startswith(("|", ">", "&", "*", "[", "{")):
-            raise LineEditError("블록·흐름 형식 값은 줄 단위로 고칠 수 없습니다")
+            raise LineEditError("Block or flow-style YAML value cannot be updated via line-preserving edit")
     if tail.strip() and not tail.lstrip().startswith("#"):
-        raise LineEditError("값 뒤에 알 수 없는 내용이 있어 줄 단위로 고칠 수 없습니다")
+        raise LineEditError("Unexpected trailing tokens after value in line-preserving edit")
     return token.rstrip(), tail
 
 
@@ -553,7 +553,7 @@ def _task_blocks(lines: list[str]) -> list[tuple[int, int, int]]:
             tasks_idx = i
             break
     if tasks_idx is None:
-        raise LineEditError("tasks: 줄을 찾지 못했습니다")
+        raise LineEditError("Could not locate 'tasks:' section line")
     starts: list[tuple[int, int]] = []
     item_indent: int | None = None
     section_end = len(lines)
@@ -620,7 +620,7 @@ def _value_span_check(lines: list[str], idx: int, end: int, key_col: int) -> Non
             continue
         indent = len(body) - len(body.lstrip(" "))
         if indent > key_col:
-            raise LineEditError("값이 여러 줄에 걸쳐 있어 줄 단위로 고칠 수 없습니다")
+            raise LineEditError("Multi-line value cannot be updated via line-preserving edit")
         break
 
 
@@ -660,13 +660,13 @@ def set_status(plan_path, task_id: str, status: str, started: str | None = None,
     path = Path(plan_path)
     data = read_yaml_file(path)
     if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
-        raise PlanError(["계획 파일에 tasks 목록이 없습니다"])
+        raise PlanError(["Plan file does not contain a 'tasks' list"])
     raw_ids = [t.get("id") if isinstance(t, dict) else None for t in data["tasks"]]
     if task_id not in raw_ids:
         known = ", ".join(str(i) for i in raw_ids if i)
-        raise PlanError([f"task id '{task_id}'가 계획에 없습니다 (있는 id: {known})"])
+        raise PlanError([f"Task id '{task_id}' not found in plan (known IDs: {known})"])
     if "\n" in status or "\r" in status:
-        raise PlanError(["상태에는 줄바꿈을 넣을 수 없습니다"])
+        raise PlanError(["Status string cannot contain newline characters"])
     new_values: dict[str, str] = {"status": status}
     for key, raw in (("started", started), ("finished", finished)):
         if raw is not None:
@@ -685,7 +685,7 @@ def set_status(plan_path, task_id: str, status: str, started: str | None = None,
                 target = (start, end, key_col)
                 break
         if target is None:
-            raise LineEditError(f"task '{task_id}' 블록을 줄 단위로 찾지 못했습니다")
+            raise LineEditError(f"Could not locate YAML block for task '{task_id}'")
         start, end, key_col = target
         for key, value in new_values.items():
             blocks = _task_blocks(lines)
@@ -695,19 +695,19 @@ def set_status(plan_path, task_id: str, status: str, started: str | None = None,
                     break
             lines = _set_key_in_block(lines, start, end, key_col, key, _quote(value))
     except LineEditError as exc:
-        raise PlanError([f"{exc} — 파일은 바꾸지 않았습니다"]) from None
+        raise PlanError([f"{exc} — file left unchanged"]) from None
 
     new_text = "".join(lines)
     try:
         after = yaml.safe_load(new_text)
     except yaml.YAMLError:
-        raise PlanError(["편집 결과가 올바른 YAML이 아니어서 중단했습니다 — 파일은 바꾸지 않았습니다"]) from None
+        raise PlanError(["Edited output failed YAML syntax check — file left unchanged"]) from None
     expected = copy.deepcopy(data)
     for t in expected["tasks"]:
         if isinstance(t, dict) and t.get("id") == task_id:
             t.update(new_values)
     if after != expected:
-        raise PlanError(["편집 결과가 의도와 다른 칸까지 바꿔서 중단했습니다 — 파일은 바꾸지 않았습니다"])
+        raise PlanError(["Edited output mutated unintended fields — file left unchanged"])
     if new_text != text:
         _atomic_write_bytes(path, new_text.encode("utf-8"))
     return list(new_values)
@@ -746,7 +746,7 @@ def approve(plan_path) -> tuple[bool, float, float | None]:
     new_text = "".join(lines)
     after = yaml.safe_load(new_text)
     if not isinstance(after, dict) or abs(float(after.get("approved_total_h", -1)) - value) > 1e-9:
-        raise PlanError(["approved_total_h 기록 검증에 실패했습니다 — 파일은 바꾸지 않았습니다"])
+        raise PlanError(["Failed to verify written approved_total_h value — file left unchanged"])
     _atomic_write_bytes(path, new_text.encode("utf-8"))
     return True, value, mk
 
@@ -754,27 +754,27 @@ def approve(plan_path) -> tuple[bool, float, float | None]:
 def _build_parser():
     parser = tu.make_parser(
         "python -m phase_kit.plan",
-        "계획 YAML 검사·표 렌더링·상태 갱신·승인 고정.",
+        "Validate phase plan YAML files, render Markdown schedule tables, update task statuses, and lock approved_total_h.",
         error_exit=1,
     )
-    parser.add_argument("--policy", default=None, help="정책 팩 YAML 경로")
-    sub = parser.add_subparsers(dest="cmd", required=True, title="명령", metavar="<명령>")
-    p_check = sub.add_parser("check", help="계획 파일 문법·의존·시간 검증")
-    p_check.add_argument("plan", help="계획 YAML 경로")
-    p_table = sub.add_parser("table", help="계획 기준 마크다운 표 출력")
-    p_table.add_argument("plan", help="계획 YAML 경로")
-    p_table.add_argument("--now", default=None, help="기준 시각(ISO 8601)")
-    p_write = sub.add_parser("write", help="PLAN.md 표지 사이 갱신")
-    p_write.add_argument("plan", help="계획 YAML 경로")
-    p_write.add_argument("md", help="대상 마크다운 파일 경로")
-    p_set = sub.add_parser("set-status", help="task 상태·시작·종료 줄 단위 갱신")
-    p_set.add_argument("plan", help="계획 YAML 경로")
-    p_set.add_argument("task_id", help="대상 task id")
-    p_set.add_argument("status", help="새 상태 문자열")
-    p_set.add_argument("--started", default=None, help="시작 시각(ISO 8601)")
-    p_set.add_argument("--finished", default=None, help="종료 시각(ISO 8601)")
-    p_app = sub.add_parser("approve", help="현재 makespan으로 approved_total_h 고정")
-    p_app.add_argument("plan", help="계획 YAML 경로")
+    parser.add_argument("--policy", default=None, help="Path to phase policy YAML")
+    sub = parser.add_subparsers(dest="cmd", required=True, metavar="<command>")
+    p_check = sub.add_parser("check", help="Validate plan syntax, task DAG, and duration estimates")
+    p_check.add_argument("plan", help="Path to plan YAML")
+    p_table = sub.add_parser("table", help="Render plan schedule and two-tier limits as a Markdown table")
+    p_table.add_argument("plan", help="Path to plan YAML")
+    p_table.add_argument("--now", default=None, help="Reference timestamp (ISO 8601)")
+    p_write = sub.add_parser("write", help="Update table between plan-table markers inside PLAN.md")
+    p_write.add_argument("plan", help="Path to plan YAML")
+    p_write.add_argument("md", help="Path to target Markdown file")
+    p_set = sub.add_parser("set-status", help="Update task status/started/finished preserving YAML comments")
+    p_set.add_argument("plan", help="Path to plan YAML")
+    p_set.add_argument("task_id", help="Target task ID")
+    p_set.add_argument("status", help="New status string")
+    p_set.add_argument("--started", default=None, help="Start timestamp (ISO 8601)")
+    p_set.add_argument("--finished", default=None, help="Finish timestamp (ISO 8601)")
+    p_app = sub.add_parser("approve", help="Lock approved_total_h to the current makespan")
+    p_app.add_argument("plan", help="Path to plan YAML")
     return parser
 
 
@@ -785,13 +785,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "check":
             plan = load_plan(args.plan)
             for w in plan.warnings:
-                print(f"경고: {w}", file=sys.stderr)
-            print(f"확인 통과: {plan.bundle} (task {len(plan.tasks)}개, 총 예상 {tu.fmt_hours(total_h(plan))})")
+                print(f"warning: {w}", file=sys.stderr)
+            print(f"Check passed: {plan.bundle} ({len(plan.tasks)} tasks, total estimate {tu.fmt_hours(total_h(plan))})")
             return 0
         if args.cmd == "table":
             plan = load_plan(args.plan)
             for w in plan.warnings:
-                print(f"경고: {w}", file=sys.stderr)
+                print(f"warning: {w}", file=sys.stderr)
             out = render_table(plan, pol)
             if args.now:
                 now = tu.parse_iso(args.now, "--now")
@@ -800,24 +800,24 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.cmd == "write":
             write_table(args.plan, args.md, pol)
-            print(f"표 갱신 완료: {args.md}")
+            print(f"Updated Markdown table: {args.md}")
             return 0
         if args.cmd == "set-status":
             changed = set_status(args.plan, args.task_id, args.status, args.started, args.finished)
-            print(f"갱신 완료: {args.task_id} ({', '.join(changed)})")
+            print(f"Updated task {args.task_id} ({', '.join(changed)})")
             return 0
         if args.cmd == "approve":
             changed, val, _mk = approve(args.plan)
-            msg = "승인 고정" if changed else "이미 고정됨"
+            msg = "Locked approval" if changed else "Already locked"
             print(f"{msg}: approved_total_h = {tu.fmt_hours(val)}")
             return 0
         return 1
     except (PlanError, tu.TimeError, policy_mod.PolicyError) as exc:
         if isinstance(exc, PlanError):
             for err in exc.errors:
-                print(f"오류: {err}", file=sys.stderr)
+                print(f"error: {err}", file=sys.stderr)
         else:
-            print(f"오류: {exc}", file=sys.stderr)
+            print(f"error: {exc}", file=sys.stderr)
         return 1
 
 
