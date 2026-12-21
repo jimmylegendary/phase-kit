@@ -1,0 +1,30 @@
+schema_version: 2
+name: atlas-engine
+status: active
+role: master
+runtime: claude
+description: "Atlas 코어 엔진 서브패키지 담당 세션"
+session:
+  workspace_id: "ws_atlas_engine"
+  agent_id: "agent_atlas_engine"
+repos:
+  - name: atlas
+    path: /srv/atlas/monorepo
+    role: work
+    branch: feat/engine
+    worktree: /srv/atlas/worktrees/engine
+    visibility: public
+write_scope:
+  atlas:
+    - packages/engine/
+    - docs/engine/
+    - tests/engine/
+read_only:
+  - docs/00-invariants.md
+  - packages/contracts/
+test_commands:
+  - name: pytest-engine
+    cmd: "pytest -q tests/engine"
+evidence_root: /tmp/atlas-engine-evidence
+rules:
+  - "공개 저장소이므로 호스트 홈 경로·사설 IP·비밀 토큰을 파일과 커밋에 쓰지 않는다."

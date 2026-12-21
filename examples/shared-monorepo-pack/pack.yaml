@@ -1,0 +1,14 @@
+schema_version: 1
+name: atlas-monorepo
+description: "Synthetic shared-monorepo example pack demonstrating longest-prefix write_scope and public repo leak guards"
+profiles_dir: profiles
+lessons_file: null
+lessons_mode: overlay
+required_lessons: []
+disallowed_work_overrides: []
+routing_policy: null
+standing_worker: null
+public_leak_guard:
+  forbid_host_home: true
+  forbid_private_ips: true
+  extra_forbidden_substrings: []

@@ -1,0 +1,30 @@
+schema_version: 2
+name: atlas-eval
+status: active
+role: master
+runtime: antigravity
+description: "Atlas 벤치마크·평가 하니스 서브패키지 담당 세션"
+session:
+  workspace_id: "ws_atlas_eval"
+  agent_id: "agent_atlas_eval"
+repos:
+  - name: atlas
+    path: /srv/atlas/monorepo
+    role: work
+    branch: feat/eval
+    worktree: /srv/atlas/worktrees/eval
+    visibility: public
+write_scope:
+  atlas:
+    - packages/eval/
+    - docs/eval/
+    - tests/eval/
+read_only:
+  - docs/00-invariants.md
+  - packages/contracts/
+test_commands:
+  - name: pytest-eval
+    cmd: "pytest -q tests/eval"
+evidence_root: /tmp/atlas-eval-evidence
+rules:
+  - "판정용 평가 하니스만 수정하며 packages/engine/ 코드는 직접 수정하지 않는다."

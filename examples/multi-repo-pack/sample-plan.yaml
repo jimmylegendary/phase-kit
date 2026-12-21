@@ -1,0 +1,20 @@
+schema_version: 1
+bundle: "Acme P1 Core & Contract Update"
+t0: "2026-01-15T09:00:00+09:00"
+approved_total_h: 2.5
+tasks:
+  - id: P1-1
+    title: "코어 페이지네이션 토큰 검증 추가"
+    model: "sonnet"
+    hours: 1.25
+    where: host
+    units: [U1]
+    status: "대기"
+  - id: P1-2
+    title: "회귀 게이트 및 계약 스키마 확인"
+    model: "haiku"
+    hours: 1.25
+    depends_on: [P1-1]
+    where: host
+    units: [gate-contracts]
+    status: "대기"

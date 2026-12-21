@@ -1,0 +1,35 @@
+schema_version: 1
+name: acme-platform
+description: "Synthetic multi-repository, multi-session example pack (core, gateway, audit)"
+profiles_dir: profiles
+lessons_file: lessons.yaml
+lessons_mode: overlay
+required_lessons:
+  - ACME-1-schema-contract-sync
+disallowed_work_overrides:
+  - acme-gateway
+  - "acme-gateway*"
+routing_policy:
+  usage_check_cmd: "echo '{\"default\": {\"remainingPct\": 80}}'"
+  forbidden_patterns:
+    - "*deprecated-preview*"
+  allowed_pools:
+    - "claude/sonnet"
+    - "claude/opus"
+    - "codex/default"
+  min_pool_share:
+    primary_pool: 0.5
+  guidance: "Check pool quota before dispatch and avoid deprecated preview models."
+standing_worker:
+  control_script: /opt/acme/tools/worker-control.mjs
+  approved_workers:
+    - "worker-alpha-01"
+    - "worker-alpha-02"
+  approved_models:
+    - "model-tier-1"
+  schema_prefix: "acme-standing"
+public_leak_guard:
+  forbid_host_home: true
+  forbid_private_ips: true
+  extra_forbidden_substrings:
+    - "ACME_INTERNAL_SECRET"

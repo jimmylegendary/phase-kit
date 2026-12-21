@@ -1,0 +1,39 @@
+schema_version: 2
+name: acme-gateway
+status: active
+role: worker
+runtime: claude
+description: "Acme HTTP 게이트웨이 및 콘솔 세션"
+session:
+  workspace_id: "ws_acme_gateway"
+  agent_id: "agent_acme_gateway"
+repos:
+  - name: acme-gateway
+    path: /srv/acme/repos/acme-gateway
+    role: work
+    branch: main
+    push: "git push origin main"
+  - name: acme-gateway-prod
+    path: /srv/acme/repos/acme-gateway-prod
+    role: forbidden
+  - name: acme-core
+    path: /srv/acme/repos/acme-core
+    role: read_only
+  - name: acme-contracts
+    path: /srv/acme/repos/acme-contracts
+    role: read_only
+test_commands:
+  - name: gateway-test
+    cmd: "cd /srv/acme/repos/acme-gateway && npm test"
+prod:
+  ports: [8080, 8443]
+  paths:
+    - /srv/acme/deploy
+  forbid:
+    - "운영 포트(8080·8443)와 배포 디렉터리는 승인된 배포 단위 밖에서 건드리지 않는다."
+test_servers:
+  ports: [18080]
+  closed_ports: [18081]
+evidence_root: /tmp/acme-gateway-evidence
+rules:
+  - "시험 서버는 18080 포트로만 기동하고 종료 시 자신이 띄운 PID만 정리한다."

@@ -1,0 +1,29 @@
+schema_version: 2
+name: acme-audit
+status: active
+role: supervisor
+runtime: antigravity
+description: "Acme 단일 컨트롤 플레인 및 독립 읽기전용 감사 세션"
+session:
+  workspace_id: "ws_acme_audit"
+  agent_id: "agent_acme_audit"
+repos:
+  - name: acme-audit-ledger
+    path: /srv/acme/audit-ledger
+    role: work
+    branch: main
+  - name: acme-core
+    path: /srv/acme/repos/acme-core
+    role: read_only
+  - name: acme-gateway
+    path: /srv/acme/repos/acme-gateway
+    role: read_only
+  - name: acme-contracts
+    path: /srv/acme/repos/acme-contracts
+    role: read_only
+test_commands:
+  - name: audit-git-status
+    cmd: "for r in acme-core acme-gateway acme-contracts; do git -C /srv/acme/repos/$r --no-optional-locks status -sb; done"
+evidence_root: /tmp/acme-audit-evidence
+rules:
+  - "감사 세션은 제품 저장소를 직접 수정하지 않고 소유 역할 워크스페이스로 워커를 발주한 뒤 산출물을 독립 검수한다."

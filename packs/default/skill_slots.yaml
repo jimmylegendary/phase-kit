@@ -1,0 +1,66 @@
+# packs/default/skill_slots.yaml — 범용 phase-kit SKILL.md 빌드용 기본 slot 정의.
+schema_version: 1
+parent_id: phase-kit-parent
+parent_version: "1.0.0"
+
+slots:
+  skill_name: "phase-kit"
+  skill_description: "Use when planning, pre-reviewing, dispatching, verifying, and reporting multi-phase work across single or multiple repositories and sessions with policy packs, ownership boundaries (work/read_only/forbidden repos and write_scope paths), goldfish no-context review, and pluggable executor adapters (managed-worker, standing-worker, workflow-js, local-bench, harness-bundle). Triggers: 계획 세워, 예상 시간·한도, 한도 넘었나, 금붕어 사전 검토, 라운드 돌려, 계획 기준 표로 보고, phase 승인."
+  skill_heading: "phase-kit — 범용 멀티 세션·멀티 레포 phase·라운드 운영"
+  intro_summary: "기본 phase 정책 팩([default-phase-policy.yaml](./policies/default-phase-policy.yaml))과 프로젝트별 팩(`pack.yaml`·`profiles/*.yaml`·`lessons/*.yaml`)을 결합해 실행자 중립 IR로 컴파일하고, 선택한 실행자 어댑터(`ExecutorAdapter`)로 발주·검증·보고하는 범용 작업 운영 스킬이다."
+  when_to_use_dispatch: "발주는 `ExecutorAdapter` 인터페이스(`managed-worker`, `standing-worker`, `workflow-js`, `local-bench`, `harness-bundle`)를 통해 실행자 중립적으로 수행한다."
+  env_setup: "`PK=<phase-kit 저장소 경로>`, `PY=$PK/.venv/bin/python`(`cd $PK` 뒤 `-m`으로 실행)."
+  session_topology_block: |-
+    ## 프로젝트 팩(`pack.yaml`)과 멀티 세션·멀티 레포 경계
+
+    | 계층 | 파일 | 역할 |
+    |---|---|---|
+    | **정책 팩** | [default-phase-policy.yaml](./policies/default-phase-policy.yaml) | 시간 한도(`+24h`, `1.5x` 경고, `2x` 정지), 금붕어 4분류 검토, 재검증 차단 정지, 5대 트리거 규칙 정의 |
+    | **프로젝트 팩** | `<pack>/pack.yaml` · `profiles/*.yaml` · `lessons/*.yaml` | 역할별 세션(`session`), 저장소 소유권(`work`/`read_only`/`forbidden`), 공유 레포 경로 소유권(`write_scope` longest-prefix 우선), 공개 저장소 가드(`visibility: public`), 선택적 워커 라우팅 정책 선언 |
+    | **실행자 어댑터** | [base.py](./phase_kit/executors/base.py) | `CompiledRoundIR`과 `ReceiptContract`를 받아 `managed-worker`·`standing-worker`·`workflow-js`·`local-bench`·`harness-bundle` 중 지정된 실행자로 발주 |
+
+    - 멀티 세션 프로젝트에서는 컨트롤 플레인(Supervisor/리더)이 대상 저장소 또는 `write_scope` 경로를 소유한 역할 프로필의 워크스페이스로 단위를 라우팅한다(`L38`, `L45`).
+    - 워커 모델 선택·쿼터 분배 규칙은 코어에서 강제하지 않고 비워 두며(`routing_policy: null`), 필요한 프로젝트만 `pack.yaml`에 선언한다.
+  plan_example_ref: "스키마 `schema_version: 1`"
+  plan_cli: "$PY -m phase_kit.plan"
+  spec_example_ref: "`meta`·`profile`·`units`·`gates` 포함"
+  prereview_dispatch_block: |-
+    - 선택한 실행자 어댑터로 사전 검토 프롬프트를 생성해 읽기 전용 검토 워커에 전달한다:
+      ```bash
+      cd "$PK"
+      "$PY" -m phase_kit.compiler prereview /abs/round.yaml --pack /abs/pack -o /tmp/<round>/prereview-prompt.txt
+      ```
+      검토 결과의 `[A]·[B]`를 명세와 결정표에 반영한다.
+  worker_dispatch_heading: "실행자 어댑터 발주 및 영수증 검증 (`ExecutorAdapter`)."
+  worker_dispatch_block: |-
+    - 단위별 워커 프롬프트와 발주 계획을 어댑터로 생성한다(기본 `managed-worker`, 로컬 검증 시 `local-bench`):
+      ```bash
+      cd "$PK"
+      "$PY" -m phase_kit.compiler unit-prompt /abs/round.yaml --pack /abs/pack --unit <ID> \
+        --adapter managed-worker --receipt-path /tmp/<round>/<ID>-receipt.json -o /tmp/<round>/<ID>-prompt.txt
+      ```
+    - 완료 후 영수증 JSON(`/tmp/<round>/<ID>-receipt.json`), 커밋 SHA, 시험 통과 수, 소유권 경계(`phase_kit.guards`)를 리더가 직접 검증한 뒤 다음 적격 단위를 시작한다.
+  limits_cli: "$PY -m phase_kit.limits"
+  report_templates_links: "[report_checkpoint.txt](./prompts/report_checkpoint.txt)·[report_milestone.txt](./prompts/report_milestone.txt)·[report_phase_end.txt](./prompts/report_phase_end.txt)"
+  render_cli: "$PY -m phase_kit.render"
+  master_extra_checks: "·소유권 무결성(`write_scope`·`repo_dirty`)"
+  update_target_refs: "프로젝트 팩의 `lessons/*.yaml`·`profiles/*.yaml`(또는 범용 규칙이면 [core.yaml](./lessons/core.yaml))"
+  trigger_2_examples: ""
+  trigger_4_examples: "운영 반영이나 환경 점검처럼 "
+  trigger_5_examples: "서비스 포트, 정준 저장소·브랜치, 세션 ID, 소유 경로(`write_scope`) "
+  dedupe_target_files: "`lessons/*.yaml`·`profiles/*.yaml`"
+  check_script_cmd: "$PK/scripts/check.sh"
+  git_sync_rule: "리더의 독립 검수 뒤 승인된 범위에서 원격 브랜치 동기화 여부를 확인한다."
+  test_var_prefix: "$PK"
+
+block_slots:
+  worker_routing_block: null
+  domain_guardrails_block: null
+  skill_views_block: null
+  runtime_extensions_block: |-
+    ## 실행자 어댑터 확장 (`managed-worker` · `standing-worker` · `workflow-js` · `local-bench` · `harness-bundle`)
+
+    - `managed-worker`: 비동기 완료 알림(`notifyOnFinish: true`) 기반 관리형 서브에이전트 워커 프롬프트 및 발주 메타데이터를 생성한다.
+    - `standing-worker`: 상시 워커 sidecar와 외부 제어 스크립트(`pack.yaml`의 `standing_worker`)용 불변 해시 매니페스트·수용 분리 계약을 생성한다.
+    - `workflow-js`: [round-engine.js](./phase_kit/executors/round-engine.js) 템플릿으로 JS 워크플로를 생성하고 감싼 `node --check`(`Date` 금지)를 수행한다.
+    - `local-bench` / `harness-bundle`: 로컬 합성 멀티레포 고장주입 벤치를 실행하거나, 외부 하니스 CLI 연동용 표준 번들(`phase-kit-round-bundle/v1`)을 내보내고 기록된 라운드 재생 결과를 비교한다.

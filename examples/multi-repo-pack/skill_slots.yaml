@@ -1,0 +1,58 @@
+schema_version: 1
+parent_id: phase-kit-parent
+parent_version: "1.0.0"
+
+slots:
+  skill_name: "acme-phase-ops"
+  skill_description: "Use when running multi-phase builds across Acme Core, Acme Gateway, and Acme Audit sessions under phase-kit rules."
+  skill_heading: "acme-phase-ops — Acme 3세션 phase·라운드 운영 (예제 파생 스킬)"
+  intro_summary: "`phase-kit` 부모 템플릿의 slot을 채워 빌드 타임에 단일 `SKILL.md`로 합성한 멀티레포 프로젝트 파생 스킬 예제다."
+  when_to_use_dispatch: "3개 세션 프로필(`acme-core`, `acme-gateway`, `acme-audit`)을 `--pack examples/multi-repo-pack`으로 컴파일해 발주한다."
+  env_setup: "`PK=<phase-kit 경로>`, `PACK=$PK/examples/multi-repo-pack`, `PY=$PK/.venv/bin/python`."
+  session_topology_block: |-
+    ## Acme 3대 세션 역할 (합성 예제)
+
+    | 세션 | 워크스페이스 | 프로필 | 작업 범위(`role: work`) |
+    |---|---|---|---|
+    | **Acme Core** | `ws_acme_core` | `acme-core.yaml` | `/srv/acme/repos/acme-core` (`acme-contracts`는 승인 라운드에서만 승격) |
+    | **Acme Gateway** | `ws_acme_gateway` | `acme-gateway.yaml` | `/srv/acme/repos/acme-gateway` (운영 포트 `8080·8443` 건드리지 않음) |
+    | **Acme Audit** | `ws_acme_audit` | `acme-audit.yaml` | `/srv/acme/audit-ledger` (컨트롤 플레인 및 독립 감사) |
+  plan_example_ref: "예시 `examples/multi-repo-pack/sample-plan.yaml`"
+  plan_cli: "$PY -m phase_kit.plan"
+  spec_example_ref: "예시 `examples/multi-repo-pack/sample-round.yaml`"
+  prereview_dispatch_block: |-
+    - 사전 검토 프롬프트 생성:
+      ```bash
+      "$PY" -m phase_kit.compiler prereview "$PACK/sample-round.yaml" --pack "$PACK" -o /tmp/acme-r1/prereview.txt
+      ```
+  worker_dispatch_heading: "관리형 워커 실행 (`managed-worker`, `notifyOnFinish: true`)."
+  worker_dispatch_block: |-
+    - 단위 프롬프트 생성 및 발주:
+      ```bash
+      "$PY" -m phase_kit.compiler unit-prompt "$PACK/sample-round.yaml" --pack "$PACK" --unit U1 \
+        --receipt-path /tmp/acme-r1/U1-receipt.json -o /tmp/acme-r1/U1-prompt.txt
+      ```
+  limits_cli: "$PY -m phase_kit.limits"
+  report_templates_links: "`prompts/report_checkpoint.txt`·`prompts/report_milestone.txt`·`prompts/report_phase_end.txt`"
+  render_cli: "$PY -m phase_kit.render"
+  master_extra_checks: "·계약 스키마 호환성(`ACME-1`)"
+  update_target_refs: "`examples/multi-repo-pack/lessons.yaml` 또는 `profiles/*.yaml`"
+  trigger_2_examples: "(예: 스키마 버전 불일치)"
+  trigger_4_examples: "시험 서버 포트 정리처럼 "
+  trigger_5_examples: "서비스 포트(`8080·8443`), 저장소 경로, 워크스페이스 ID "
+  dedupe_target_files: "`lessons.yaml`·`profiles/*.yaml`"
+  check_script_cmd: "$PK/scripts/check.sh"
+  git_sync_rule: "검수 뒤 변경 파일만 명시 경로로 커밋한다."
+  test_var_prefix: "$PK"
+
+block_slots:
+  worker_routing_block: |-
+    ### 프로젝트 워커 라우팅 정책 (예제 Slot)
+
+    - `pack.yaml`의 `routing_policy`에 따라 `*deprecated-preview*` 모델 계열을 워커에서 제외하고 쿼터 확인 뒤 균형 배정한다.
+  domain_guardrails_block: |-
+    ### Acme 도메인 불변 가드레일 (예제 Slot)
+
+    - API 스키마 변경 시 반드시 `acme-contracts` 계약 검증을 함께 통과시켜야 한다(`ACME-1-schema-contract-sync`).
+  skill_views_block: null
+  runtime_extensions_block: null

@@ -1,0 +1,1 @@
+[검증 출력 4분류 — 꼭 지킬 것] blocking: 수용 기준이나 마스터 결정을 어긴 것(시험이 가린 것 포함)만. decision_request: 결정 표가 답하지 못하는 정책 문제(마스터 결정 목록으로 간다 — 수리하지 않는다). unverified: 실제로 돌려 봐야 확정되는 것(실제 E2E·smoke 항목으로 넘긴다). note: 기록만 할 개선·관찰. refuted는 blocking이 1건 이상일 때만 true. 기준 밖의 지적을 blocking에 넣지 않는다. 수용 기준의 전제가 사실과 다르면 blocking이 아니라 decision_request로 보낸다. 구현자가 결정 표 안에서 스스로 정한 하위 판단은 그 자체로 blocking이 아니다.

@@ -1,0 +1,8 @@
+schema_version: 1
+lessons:
+  - id: ACME-1-schema-contract-sync
+    rule: 'API 스키마가 바뀌면 acme-contracts 검증 스크립트를 단위 smoke 또는 종료 gate에 반드시 포함한다.'
+    audience: [agent, gate, master]
+    applies_to: [all]
+    why: '코어와 게이트웨이 사이의 인터페이스 불일치를 사전에 차단한다.'
+    source: 'acme-platform example v1'

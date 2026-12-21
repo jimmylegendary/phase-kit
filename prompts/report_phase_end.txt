@@ -1,0 +1,57 @@
+## {{phase_id}} 끝 보고 — {{phase_title}} ({{finished_at}})
+
+한 줄 결론: {{headline}}
+
+### 사용자가 이제 할 수 있는 것 (데모 시나리오)
+{{demo_steps}}
+
+### 넓이·깊이 변화 (capability × phase 해상도)
+| capability | {{prev_phase_id}} | {{phase_id}} | 다음 {{next_phase_id}}(제안) |
+|---|---|---|---|
+{{resolution_rows}}
+
+### 성립하는 보장과 상한
+아직 강제하지 못하는 보장은 이 phase에서 약속하지 않는다.
+
+| 보장 | 성립 | 상한(약속하지 않는 것) |
+|---|---|---|
+{{guarantee_rows}}
+
+### 종료 gate 결과 (실제 PASS만)
+skip·건너뜀·예상 실패(xfail)에 가려진 통과는 통과로 세지 않는다.
+
+| gate | 실제 결과 | 근거 |
+|---|---|---|
+| 실제 인터페이스·실제 의존성 E2E | {{gate_e2e_result}} | {{gate_e2e_evidence}} |
+| 앞 phase 시나리오 회귀 | {{gate_regression_result}} | {{gate_regression_evidence}} |
+| 자동 시험 | {{gate_tests_result}} | {{gate_tests_evidence}} |
+
+건너뜀(skip)·예상 실패(xfail): {{gate_skip_count}}건
+
+### 계획 대비 시간
+계획 파일: [{{plan_md_name}}]({{plan_md}})
+
+| ID | task(무엇을 하는 일인지 먼저, 코드명은 괄호) | 최초 예상 | 현재 예상 | 실제 |
+|---|---|---|---|---|
+{{time_rows}}
+
+| 한도 | 기준 | 지금 | 판정 |
+|---|---|---|---|
+| 전체 한도 | {{bundle_limit_rule}} | {{bundle_limit_now}} | {{bundle_limit_verdict}} |
+| 개별 task 한도(1단 경고·2단 정지) | {{task_limit_rule}} | {{task_limit_now}} | {{task_limit_verdict}} |
+
+### 결정 요청
+| # | 무엇을 정하나 | 선택지 | 추천 |
+|---|---|---|---|
+{{decision_rows}}
+
+### 미루는 것
+{{deferred_items}}
+
+### 다음 phase 제안·승인 요청
+{{next_phase_proposal}}
+
+승인해 주실 것: {{approval_request}}
+
+### 근거 파일
+{{evidence_links}}

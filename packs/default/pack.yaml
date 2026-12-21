@@ -1,0 +1,16 @@
+# packs/default/pack.yaml — 순수 범용 기본 프로젝트 팩.
+# 워커 모델 선택·쿼터 제한(routing_policy)은 비워 두며(null), 프로젝트별 팩에서 필요할 때만 선언한다.
+schema_version: 1
+name: default
+description: "단일·멀티 레포 및 멀티 세션을 지원하는 기본 범용 프로젝트 팩(모델 제한·클라우드 종속 없음)"
+profiles_dir: profiles
+lessons_file: null
+lessons_mode: overlay
+required_lessons: []
+disallowed_work_overrides: []
+routing_policy: null
+standing_worker: null
+public_leak_guard:
+  forbid_host_home: true
+  forbid_private_ips: true
+  extra_forbidden_substrings: []
