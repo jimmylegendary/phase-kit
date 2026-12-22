@@ -1,4 +1,4 @@
-"""Workflow and round result JSON summarizer CLI."""
+"""Round/workflow result and standalone unit receipt JSON summarizer CLI."""
 from __future__ import annotations
 
 import argparse
@@ -8,16 +8,19 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from phase_kit import guards
+
 EXIT_OK = 0
 EXIT_INPUT = 3
 RESULT_KEYS = ("reviews", "decisions", "gateChecklist", "notes", "facts", "stopped", "gates")
+UNIT_RECEIPT_KEYS = ("round", "profile", "unit_id", "verdict", "req_map")
 _ITEM_PAREN = re.compile(r"\((\d+)\)")
 _ITEM_LEAD = re.compile(r"^\s*(\d+)")
-_COMMIT = re.compile(r"^\s*([0-9a-fA-F]{7,40})\b")
+_COMMIT = re.compile(r"^\s*(?:[A-Za-z0-9_.-]+:)?([0-9a-fA-F]{7,40})\b")
 
 
 class InputError(Exception):
-    """Raised when the input JSON file cannot be parsed as a valid round result (exit code 3)."""
+    """Raised when the input JSON file cannot be parsed as a valid round result or unit receipt (exit code 3)."""
 
 
 def _list(x: Any) -> list:
@@ -60,10 +63,12 @@ def _acceptance(*req_maps: Any) -> dict | None:
     items: dict[str, str] = {}
     seen_any = False
     for rm in req_maps:
-        for r in _list(rm):
-            d = _dict(r)
-            if d is None:
-                continue
+        if rm is None:
+            continue
+        norm_list, _ = guards.normalize_req_map(rm)
+        if norm_list is None:
+            continue
+        for d in norm_list:
             seen_any = True
             st = d.get("status")
             items[item_key(d.get("item"))] = st if isinstance(st, str) else "unknown"
@@ -76,9 +81,67 @@ def _acceptance(*req_maps: Any) -> dict | None:
     }
 
 
+def _summarize_unit_receipt(rcpt: dict[str, Any], *, audit_obj: dict[str, Any] | None = None, accepted: bool | None = None, source: str | None = None) -> dict:
+    uid = _text(rcpt.get("unit_id")) or "(missing-id)"
+    cautions = []
+    audit_status = "unverified"
+    if audit_obj is not None:
+        if "passed" in audit_obj:
+            audit_status = "passed" if audit_obj.get("passed") else "failed"
+        elif isinstance(audit_obj.get("status"), str):
+            audit_status = audit_obj["status"]
+        if audit_status != "passed":
+            cautions.append({"kind": "audit_not_passed", "unit": uid, "audit_status": audit_status})
+    if accepted is False:
+        cautions.append({"kind": "acceptance_rejected", "unit": uid})
+    if rcpt.get("verdict") != "done":
+        cautions.append({"kind": "unit_verdict", "unit": uid, "verdict": rcpt.get("verdict")})
+
+    return {
+        "kind": "unit_receipt",
+        "source": source,
+        "title": f"{rcpt.get('round', '')}/{uid}",
+        "accepted": accepted,
+        "audit_status": audit_status,
+        "stopped": None,
+        "cautions": cautions,
+        "units": [{
+            "id": uid,
+            "verdict": rcpt.get("verdict"),
+            "commits": merge_commits(rcpt.get("commits")),
+            "acceptance": _acceptance(rcpt.get("req_map")),
+            "audit_status": audit_status,
+            "reverify_blocking": None,
+            "smoke_verdict": None,
+        }],
+        "gates": [],
+        "decisions": [],
+        "gate_checklist": [],
+    }
+
+
 def summarize(data: Any, source: str | None = None) -> dict:
     if not isinstance(data, dict):
         raise InputError("Top-level JSON value must be an object")
+
+    # 1) AcceptanceDecision envelope (`phase-kit-acceptance-decision/v1`)
+    if data.get("schema") == "phase-kit-acceptance-decision/v1" and isinstance(data.get("worker_receipt"), dict):
+        return _summarize_unit_receipt(
+            data["worker_receipt"],
+            audit_obj=_dict(data.get("audit_report")) or _dict(data["worker_receipt"].get("audit")),
+            accepted=bool(data.get("accepted")),
+            source=source,
+        )
+
+    # 2) Standalone unit receipt or NormalizedReceipt JSON
+    if all(k in data for k in UNIT_RECEIPT_KEYS):
+        return _summarize_unit_receipt(
+            data,
+            audit_obj=_dict(data.get("audit")),
+            accepted=(data["audit"].get("status") == "passed") if isinstance(data.get("audit"), dict) else None,
+            source=source,
+        )
+
     wrapper, result = (data, data["result"]) if "result" in data else ({}, data)
     if isinstance(result, str):
         try:
@@ -86,7 +149,7 @@ def summarize(data: Any, source: str | None = None) -> dict:
         except ValueError as exc:
             raise InputError("'result' field is not valid JSON") from exc
     if not isinstance(result, dict) or not any(k in result for k in RESULT_KEYS):
-        raise InputError("Unrecognized round result JSON structure")
+        raise InputError("Unrecognized round result or unit receipt JSON structure")
 
     units = []
     cautions = []
@@ -123,6 +186,7 @@ def summarize(data: Any, source: str | None = None) -> dict:
         gates.append({"name": gname, "present": gd is not None, "verdict": verdict})
 
     return {
+        "kind": "round_result",
         "source": source,
         "title": wrapper.get("summary"),
         "stopped": result.get("stopped"),
@@ -137,9 +201,9 @@ def summarize(data: Any, source: str | None = None) -> dict:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="python -m phase_kit.results",
-        description="Parse and summarize round/workflow result JSON files.",
+        description="Parse and summarize round/workflow result JSON files and standalone unit receipts.",
     )
-    ap.add_argument("path", help="Path to result JSON file")
+    ap.add_argument("path", help="Path to result or receipt JSON file")
     ap.add_argument("--json", action="store_true", help="Emit JSON summary")
     args = ap.parse_args(argv)
     try:

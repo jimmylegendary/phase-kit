@@ -8,15 +8,18 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping
 
+from phase_kit import policy as policy_mod
+
 EXIT_OK = 0
 EXIT_INPUT = 3
 
 PLACEHOLDER_RE = re.compile(r"\{\{([a-z0-9_]+)\}\}")
+ANY_BRACED_RE = re.compile(r"\{\{[^{}\n]+\}\}")
 KEY_RE = re.compile(r"[a-z0-9_]+")
 
 
 class TemplateError(ValueError):
-    """Raised when template rendering fails due to missing, extra, or invalid placeholder values."""
+    """Raised when template rendering fails due to missing, extra, or unresolved placeholder tokens."""
 
 
 def placeholders(text: str) -> list[str]:
@@ -35,7 +38,14 @@ def _as_text(key: str, value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def fill(text: str, mapping: Mapping[str, Any], allow_extra: bool = False) -> str:
+def fill(
+    text: str,
+    mapping: Mapping[str, Any],
+    allow_extra: bool = False,
+    *,
+    allow_unresolved_output: bool = False,
+    policy: policy_mod.PhasePolicy | None = None,
+) -> str:
     used = placeholders(text)
     missing = [k for k in used if k not in mapping]
     extra = [k for k in mapping if k not in used]
@@ -47,7 +57,15 @@ def fill(text: str, mapping: Mapping[str, Any], allow_extra: bool = False) -> st
     if problems:
         raise TemplateError(" / ".join(problems))
     values = {k: _as_text(k, mapping[k]) for k in used}
-    return PLACEHOLDER_RE.sub(lambda m: values[m.group(1)], text)
+    if policy is not None and policy.require_demo_scenario and "demo_steps" in values:
+        if not values["demo_steps"].strip() or values["demo_steps"].strip().lower() in ("none", "n/a", "-"):
+            raise TemplateError("Policy requires a non-empty demo_steps scenario in phase-end reports")
+    rendered = PLACEHOLDER_RE.sub(lambda m: values[m.group(1)], text)
+    if not allow_unresolved_output:
+        leftover = list(dict.fromkeys(ANY_BRACED_RE.findall(rendered)))
+        if leftover:
+            raise TemplateError("Rendered output still contains unresolved placeholder token(s): " + ", ".join(leftover))
+    return rendered
 
 
 class _Parser(argparse.ArgumentParser):
@@ -110,6 +128,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("pairs", nargs="*", help="key=value pairs")
     ap.add_argument("--from-json", dest="from_json", help="JSON object file containing key/value pairs")
     ap.add_argument("--allow-extra", action="store_true", help="Allow extra keys not present in the template")
+    ap.add_argument("--allow-unresolved-output", action="store_true", help="Permit literal {{...}} tokens inside replacement values")
+    ap.add_argument("--policy", default=None, help="Optional policy YAML path to enforce report rules (e.g., require_demo_scenario)")
     ap.add_argument("--list", action="store_true", help="List placeholder names in the template one per line without rendering")
     args = ap.parse_intermixed_args(argv)
     try:
@@ -121,8 +141,17 @@ def main(argv: list[str] | None = None) -> int:
         if args.from_json:
             values.update(_read_json_values(args.from_json))
         values.update(_parse_pairs(args.pairs))
-        sys.stdout.write(fill(text, values, allow_extra=args.allow_extra))
-    except TemplateError as e:
+        pol = policy_mod.load_policy(args.policy) if args.policy else None
+        sys.stdout.write(
+            fill(
+                text,
+                values,
+                allow_extra=args.allow_extra,
+                allow_unresolved_output=args.allow_unresolved_output,
+                policy=pol,
+            )
+        )
+    except (TemplateError, policy_mod.PolicyError) as e:
         sys.stderr.write(f"error: {e}\n")
         return EXIT_INPUT
     return EXIT_OK

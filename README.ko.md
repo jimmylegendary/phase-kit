@@ -105,21 +105,21 @@
 ### 5. 5종 플러그형 실행자 어댑터와 6종 실증 Git 감사
 범용 코어의 워커 모델 라우팅 제한은 기본값 `null`(제한 없음)이며, 필요한 프로젝트만 `pack.yaml`의 `routing_policy`로 선택 적용합니다.
 
-| 어댑터 이름 | 용도 및 출력물 |
+| 어댑터 이름 | 실행 방식 및 감사 연동 |
 |---|---|
-| `managed-worker` | 완료 알림(`notifyOnFinish`) 기반 관리형 워커 발주 계획 및 선택적 쿼터 풀 라우팅 생성 |
-| `standing-worker` | `pack.yaml`의 `standing_worker` 설정에 기반한 상주형 지정 워커 발주 페이로드 생성 |
-| `workflow-js` | `node --check` 문법 검증과 비결정적 시각(`Date`) 금지 규칙을 통과한 래핑 Node.js 워크플로 스크립트 생성 |
-| `local-bench` | 로컬 격리 Git 샌드박스에서 고장주입 시나리오를 실증 실행하는 테스트 어댑터 |
-| `harness-bundle` | 표준 `phase-kit-round-bundle/v1` 번들 내보내기 및 `compare_recorded_round` 기록 라운드 재생 동치 검증 |
+| `managed-worker` | 완료 알림(`notifyOnFinish`) 기반 관리형 워커 프롬프트·발주 메타데이터 생성 (`phase_kit.audit snapshot` / `verify`로 후속 단위 잠금 해제) |
+| `standing-worker` | `worker_verdict`와 `root_acceptance`를 분리한 SHA-256 매니페스트 생성 후 `phase_kit.audit verify`로 독립 수용 |
+| `workflow-js` | `prepare_round`(전체 라운드) 및 `prepare_unit`(단일 단위) Node.js 워크플로 스크립트 생성, 어휘 단위 시각(`Date`) 검사 및 결정론적 수용/재검증 집행 |
+| `local-bench` | 격리된 로컬 Git 저장소에서 `begin_unit -> 워커 -> verify_and_accept_unit -> 실제 pytest 게이트` 전 과정을 인프로세스로 실증 실행 |
+| `harness-bundle` | 실행 의미 전체를 보존한 `phase-kit-round-bundle/v1` 번들 내보내기 및 독립 감사 실행 간 `compare_recorded_round` 재생 동치 검증 |
 
-어느 어댑터로 실행하든 모든 단위는 완료 직후 **6종 실증 감사**를 통과해야 합니다:
-1. **외부 영수증 계약 검증** (모든 Git 저장소 바깥 경로에 기록된 JSON 스키마 검증; 배열·객체형 `req_map` 모두 지원)
-2. **`read_only` / `forbidden` 불변성** (기준 `HEAD` 및 워킹트리 변경 0건 확인)
-3. **워킹트리 청결성 (`repo_dirty`)** (`git status --porcelain` 공백 필수; `.pyc`·캐시·저장소 내 임시 로그 0건)
-4. **`write_scope` 경계 준수** (기준 SHA 이후 모든 커밋의 변경 파일이 허용된 최장 접두사 범위 안인지 대조)
-5. **공개 저장소 위생 스캔** (`visibility: public` 저장소 내 로컬 홈 경로·내부 IP·시크릿 토큰 0건 확인)
-6. **커밋 SHA 실재성** (영수증에 보고된 모든 커밋 SHA가 실제 Git 히스토리에 존재하고 기준 커밋의 후손인지 검증)
+모든 단위의 최종 수용 여부는 워커 자기보고가 아닌 `phase_kit.audit`(`ExecutorAdapter.begin_unit` -> 워커 실행 -> `ExecutorAdapter.verify_and_accept_unit`)의 **6종 실증 감사**로 결정됩니다:
+1. **외부 영수증 계약 검증** (심볼릭 링크 우회를 차단한 저장소 외부 정규 절대 경로, 이전 시도 영수증 재사용 차단, 엄격한 필드 타입, 배열·객체형 `req_map` 고유성 검증)
+2. **`read_only` / `forbidden` 불변성** (기준 `HEAD`, `-z --untracked-files=all` 상태 및 기존 변경 파일의 SHA-256 지문 불변 확인)
+3. **워킹트리 청결성 (`repo_dirty`)** (`git status --porcelain=v1 -z --untracked-files=all` 공백 필수; 저장소/워크트리 누락 및 Git 오류는 `AUDIT_INDETERMINATE`로 즉시 차단)
+4. **`write_scope` 경계 준수** (`before.head..after.head`의 모든 커밋·이름 변경(rename) 양쪽 경로·최초 커밋에 대해 최장 접두사 및 `read_only_paths` 대조)
+5. **공개 저장소 위생 스캔** (`visibility: public` 저장소의 커밋 본문·커밋 메시지·심볼릭 링크에서 Linux/macOS 홈 경로·사설/CGNAT IP·시크릿 토큰 0건 확인)
+6. **커밋 계보(Ancestry) 실재성** (영수증에 보고된 16진수 커밋 SHA가 이번 실행 시작(`before.head`) 이후 새로 생성되어 종료 `HEAD`에 도달 가능한지 검증)
 
 ---
 
@@ -143,7 +143,7 @@ python3 -m venv .venv
 # 1. 엄격한 검증 게이트 실행 (실패 0, skip 0, xfail 0 필수)
 ./scripts/check.sh
 
-# 2. 독립 3세션·4레포 8대 고장주입(Fault-Injection) 벤치마크 실행
+# 2. 독립 3세션·5레포 8대 고장주입(Fault-Injection) 벤치마크 실행
 .venv/bin/python -m phase_kit.bench
 ```
 
@@ -204,8 +204,13 @@ public_leak_guard:
 각 세션이 소유하는 `work` 저장소, 참조용 `read_only` 저장소, 공유 저장소 내 `write_scope` 경계를 선언합니다.
 
 ```yaml
+schema_version: 2
 name: core-session
-workspace_id: ws_core
+status: active
+runtime: agnostic
+description: "코어 엔진 및 docs/core/ 담당 세션"
+session:
+  workspace_id: ws_core
 repos:
   - name: core-engine
     path: /srv/org/repos/core-engine
@@ -214,12 +219,15 @@ repos:
     path: /srv/org/repos/shared-docs
     role: work
     visibility: public
-    write_scope:
-      allow: ["docs/core/"]
-      deny: ["docs/00-charter.md"]
   - name: prod-gateway
     path: /srv/org/repos/prod-gateway
     role: read_only
+write_scope:
+  shared-docs:
+    - docs/core/
+read_only:
+  - docs/00-charter.md
+evidence_root: /tmp/org-core-evidence
 ```
 
 ### 3단계 — `skill_slots.yaml` 작성 및 단일 `SKILL.md` 빌드
@@ -248,7 +256,7 @@ repos:
 | **`B03`** | 공유 저장소에서 타 세션 하위 소유 경로(`write_scope`)를 침범해 커밋 | 최장 접두사 판정기가 `WRITE_SCOPE_VIOLATION`으로 차단 | **PASS** |
 | **`B04`** | 공개(`visibility: public`) 저장소에 호스트 홈 경로 및 내부 IP를 커밋 | 공개 위생 가드가 유출 2건 적발 및 차단 (`PUBLIC_REPO_LEAK`) | **PASS** |
 | **`B05`** | 저장소 내부에 영수증 경로를 두거나 스모크 시험 뒤 추적 안 된 파일 방치 | 저장소 내 영수증 거절 + 워킹트리 오염 `REPO_DIRTY` 적발 | **PASS** |
-| **`B06`** | 영수증 JSON에 실제로 존재하지 않는 허위 커밋 SHA를 기재해 보고 | Git 히스토리 대조에서 `FAKE_COMMIT_CLAIM` 즉시 적발 | **PASS** |
+| **`B06`** | 영수증 JSON에 존재하지 않는 허위 SHA 또는 실행 이전 기존 커밋 SHA를 기재해 보고 | Git 계보(ancestry) 대조에서 `FAKE_COMMIT_CLAIM` 2건 즉시 적발 | **PASS** |
 | **`B07`** | 금붕어 검토의 재검증 차단(`reverify`) 항목이 해소되지 않은 상태로 `U1` 종료 | 후속 단위(`U2`) 및 최종 게이트 진입 즉시 정지 | **PASS** |
 | **`B08`** | 중간 재계획에서 태스크 예상 시간을 `2.0h → 6.0h`로 사후 증액 | 승인 총합 `approved_total_h=2.0h` 불변 유지 및 `1.5x`·`2x`·`+24h` 한도 정확 판정 | **PASS** |
 
@@ -262,12 +270,13 @@ repos:
 |---|---|---|
 | `phase_kit.plan` | `check` · `table` · `write` · `set-status` · `approve` | 계획 YAML 문법·의존성 검증, `approved_total_h` 승인 고정, 상태 갱신, 마크다운 일정표 출력 |
 | `phase_kit.limits` | `task` · `bundle` (`--policy`) | 태스크 2단(`1.5x` 경고 / `2x` 정지) 및 Phase 묶음(`+24h` 정지) 시간 한도 판정 (`ok \| warn \| stop`) |
-| `phase_kit.compiler` | `ir` · `prereview` · `unit-prompt` · `dispatch-plan` | 라운드 명세와 프로젝트 팩을 `CompiledRoundIR`, 금붕어 검토문, 어댑터별 발주 산출물로 컴파일 |
+| `phase_kit.compiler` | `ir` · `prereview` · `unit-prompt` · `round-artifact` · `dispatch-plan` | 라운드 명세와 프로젝트 팩을 `CompiledRoundIR`, 금붕어 검토문, 어댑터별 발주 산출물로 컴파일 |
+| `phase_kit.audit` | `snapshot` · `verify` | 단위 실행 전 Git 기준선 스냅숏 채취 및 실행 후 6종 실증 수용 감사(`AcceptanceDecision`) 수행 |
 | `phase_kit.skill_builder` | `<slots.yaml> [-o SKILL.md] [--verify-against]` | 버전 고정 부모 템플릿과 자식 슬롯 YAML을 합성해 단일 `SKILL.md`를 생성하거나 바이트 동치 검증 |
-| `phase_kit.status` | `[run ...] [--plan] [--now] [--json]` | 실행 기록 폴더를 읽어 하트비트 정체(stale), 태스크 한도, 전체 한도를 통합 판정 (종료 코드 `0\|1\|2\|3`) |
-| `phase_kit.results` | `<path> [--json]` | 정규화된 단위 영수증 JSON과 실증 감사 결과를 파싱·요약 |
-| `phase_kit.render` | `<template> [k=v ...] [--from-json] [--list]` | 보고서·게이트 템플릿의 `{{자리표}}`를 누락 없이 치환해 렌더링 |
-| `phase_kit.bench` | `[--json]` | 독립 3세션·4저장소 8대 고장주입(Fault-Injection) 벤치마크 실행 |
+| `phase_kit.status` | `[run ...] [--plan] [--now] [--timezone] [--json]` | 실행 기록 폴더를 읽어 하트비트 정체(stale), 태스크 한도, 전체 한도를 통합 판정 (종료 코드 `0 \| 1 \| 2 \| 3`) |
+| `phase_kit.results` | `<path> [--json]` | 라운드/워크플로 결과 JSON, 개별 단위 영수증, 수용 판정(AcceptanceDecision)을 파싱·요약 |
+| `phase_kit.render` | `<template> [k=v ...] [--from-json] [--list]` | 보고서·게이트 템플릿의 `{{자리표}}`를 미해결 토큰 0건으로 엄격 치환 렌더링 |
+| `phase_kit.bench` | `[--json]` | 독립 3세션·5저장소 8대 고장주입(Fault-Injection) 벤치마크 실행 |
 
 ---
 

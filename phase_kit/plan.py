@@ -10,6 +10,7 @@ import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import yaml
 
@@ -87,7 +88,7 @@ class TaskSchedule:
 
 
 def _is_num(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return tu.is_finite_num(value)
 
 
 def read_yaml_file(path) -> object:
@@ -143,15 +144,15 @@ def parse_plan(data, path: Path | None = None) -> tuple[Plan | None, list[str], 
         t0 = _opt_time(data["t0"], "t0", errors)
 
     approved = data.get("approved_total_h")
-    if approved is not None and (not _is_num(approved) or approved <= 0):
-        errors.append(f"approved_total_h must be a number greater than 0 (got {approved!r})")
+    if approved is not None and (not _is_num(approved) or float(approved) <= 0):
+        errors.append(f"approved_total_h must be a finite number greater than 0 (got {approved!r})")
         approved = None
 
     wait = data.get("approval_wait_h")
     if wait is None:
         wait = 0.0
-    elif not _is_num(wait) or wait < 0:
-        errors.append(f"approval_wait_h must be a non-negative number (got {wait!r})")
+    elif not _is_num(wait) or float(wait) < 0:
+        errors.append(f"approval_wait_h must be a non-negative finite number (got {wait!r})")
         wait = 0.0
 
     runs = data.get("current_runs")
@@ -194,8 +195,8 @@ def parse_plan(data, path: Path | None = None) -> tuple[Plan | None, list[str], 
             if k not in missing and (not isinstance(raw[k], str) or not raw[k].strip()):
                 errors.append(f"{tag}: {k} must be a non-empty string (got {raw[k]!r})")
         hours = raw.get("hours")
-        if "hours" not in missing and (not _is_num(hours) or hours <= 0):
-            errors.append(f"{tag}: hours must be a number greater than 0 (got {hours!r})")
+        if "hours" not in missing and (not _is_num(hours) or float(hours) <= 0):
+            errors.append(f"{tag}: hours must be a finite number greater than 0 (got {hours!r})")
             hours = None
         where = raw.get("where")
         if "where" not in missing and where not in WHERE_VALUES:
@@ -219,11 +220,11 @@ def parse_plan(data, path: Path | None = None) -> tuple[Plan | None, list[str], 
             else:
                 for j, rr in enumerate(raw_runs):
                     if (isinstance(rr, dict) and isinstance(rr.get("what"), str) and rr["what"].strip()
-                            and _is_num(rr.get("count")) and rr["count"] > 0
-                            and _is_num(rr.get("minutes")) and rr["minutes"] > 0):
-                        real_runs.append(RealRun(rr["what"], rr["count"], rr["minutes"]))
+                            and _is_num(rr.get("count")) and float(rr["count"]) > 0
+                            and _is_num(rr.get("minutes")) and float(rr["minutes"]) > 0):
+                        real_runs.append(RealRun(rr["what"], float(rr["count"]), float(rr["minutes"])))
                     else:
-                        errors.append(f"{tag}: real_runs[{j}] requires non-empty 'what' string, count > 0, and minutes > 0")
+                        errors.append(f"{tag}: real_runs[{j}] requires non-empty 'what' string, finite count > 0, and finite minutes > 0")
         started = _opt_time(raw.get("started"), f"{tag}.started", errors)
         finished = _opt_time(raw.get("finished"), f"{tag}.finished", errors)
         if started and finished and finished < started:
@@ -231,9 +232,11 @@ def parse_plan(data, path: Path | None = None) -> tuple[Plan | None, list[str], 
         t_wait = raw.get("approval_wait_h")
         if t_wait is None:
             t_wait = 0.0
-        elif not _is_num(t_wait) or t_wait < 0:
-            errors.append(f"{tag}: approval_wait_h must be >= 0 (got {t_wait!r})")
+        elif not _is_num(t_wait) or float(t_wait) < 0:
+            errors.append(f"{tag}: approval_wait_h must be a non-negative finite number (got {t_wait!r})")
             t_wait = 0.0
+        if started and finished and float(t_wait) > tu.hours_between(started, finished) + 1e-9:
+            errors.append(f"{tag}: approval_wait_h ({t_wait}h) exceeds task duration between started and finished")
         if isinstance(tid, str) and isinstance(hours, (int, float)) and where is not None and not missing:
             tasks.append(Task(
                 id=tid, title=raw["title"], model=raw["model"], hours=float(hours), where=where,
@@ -347,10 +350,12 @@ def compute_schedule(plan: Plan, pol: policy_mod.PhasePolicy | None = None) -> l
     for t in plan.tasks:
         limit_start = t.started if t.started is not None else start[t.id]
         warn_h, stop_h = limits.warn_at(t.hours, pol), limits.stop_at(t.hours, pol)
+        # Include task approval_wait_h so displayed wall-clock warn/stop timestamps match judge_task verdicts.
         out.append(TaskSchedule(
             task=t, deps=deps[t.id], planned_start=start[t.id], planned_finish=finish[t.id],
             limit_start=limit_start, warn_at_h=warn_h, stop_at_h=stop_h,
-            warn_time=tu.add_hours(limit_start, warn_h), stop_time=tu.add_hours(limit_start, stop_h),
+            warn_time=tu.add_hours(limit_start, warn_h + t.approval_wait_h),
+            stop_time=tu.add_hours(limit_start, stop_h + t.approval_wait_h),
         ))
     return out
 
@@ -372,7 +377,7 @@ def _cell(text: str) -> str:
     return str(text).replace("\r", " ").replace("\n", " ").replace("|", "\\|").strip()
 
 
-def render_limit_line(plan: Plan, pol: policy_mod.PhasePolicy | None = None) -> str:
+def render_limit_line(plan: Plan, pol: policy_mod.PhasePolicy | None = None, *, tz: tu.timezone | ZoneInfo | None = None) -> str:
     active_pol = pol or policy_mod.load_policy()
     grace = tu.fmt_hours(active_pol.time_limits.bundle_grace_h)
     total = total_h(plan)
@@ -382,13 +387,13 @@ def render_limit_line(plan: Plan, pol: policy_mod.PhasePolicy | None = None) -> 
     deadline = limits.bundle_deadline(plan.t0, total, wait, active_pol)
     total_txt = tu.fmt_hours(total) + (" (locked)" if approved else "")
     wait_part = f" + {tu.fmt_hours(wait)}" if wait else ""
-    line = f"Bundle Deadline: T0 + {total_txt} + {grace}{wait_part} = {tu.fmt_human(deadline)} (excluding {tu.fmt_hours(wait)} approval wait)"
+    line = f"Bundle Deadline: T0 + {total_txt} + {grace}{wait_part} = {tu.fmt_human(deadline, tz=tz)} (excluding {tu.fmt_hours(wait)} approval wait)"
     if approved and abs(mk - total) > 1e-9:
         line += f" — current makespan {tu.fmt_hours(mk)} (locked approved total never increases on re-plan)"
     return line
 
 
-def render_table(plan: Plan, pol: policy_mod.PhasePolicy | None = None) -> str:
+def render_table(plan: Plan, pol: policy_mod.PhasePolicy | None = None, *, tz: tu.timezone | ZoneInfo | None = None) -> str:
     sched = compute_schedule(plan, pol)
     rows = [
         "| ID | Task | Model | Est. | Planned Finish | Tier-1 Warn | Tier-2 Stop | Status |",
@@ -397,26 +402,27 @@ def render_table(plan: Plan, pol: policy_mod.PhasePolicy | None = None) -> str:
     for s in sched:
         t = s.task
         offset = tu.hours_between(plan.t0, s.planned_finish)
+        wait_suffix = f"+{tu.fmt_hours(t.approval_wait_h)}w" if t.approval_wait_h else ""
         cells = [
             t.id, t.title, t.model, tu.fmt_hours(t.hours),
-            f"T0+{tu.fmt_hours(offset)} ({tu.fmt_human(s.planned_finish)})",
-            f"+{tu.fmt_hours(s.warn_at_h)} ({tu.fmt_human(s.warn_time)})",
-            f"+{tu.fmt_hours(s.stop_at_h)} ({tu.fmt_human(s.stop_time)})",
+            f"T0+{tu.fmt_hours(offset)} ({tu.fmt_human(s.planned_finish, tz=tz)})",
+            f"+{tu.fmt_hours(s.warn_at_h)}{wait_suffix} ({tu.fmt_human(s.warn_time, tz=tz)})",
+            f"+{tu.fmt_hours(s.stop_at_h)}{wait_suffix} ({tu.fmt_human(s.stop_time, tz=tz)})",
             t.status,
         ]
         rows.append("| " + " | ".join(_cell(c) for c in cells) + " |")
     rows.append("")
-    rows.append(render_limit_line(plan, pol))
+    rows.append(render_limit_line(plan, pol, tz=tz))
     return "\n".join(rows)
 
 
-def render_now_notes(plan: Plan, now: datetime, pol: policy_mod.PhasePolicy | None = None) -> list[str]:
+def render_now_notes(plan: Plan, now: datetime, pol: policy_mod.PhasePolicy | None = None, *, tz: tu.timezone | ZoneInfo | None = None) -> list[str]:
     lines = []
     lim = bundle_limit(plan, now, pol)
     remaining = tu.hours_between(now, lim.deadline)
     lines.append(
-        f"As of {tu.fmt_human(now)}: bundle effective elapsed {tu.fmt_hours(lim.elapsed_h)} / approved total {tu.fmt_hours(lim.total_h)} "
-        f"— {lim.judgement}, {tu.fmt_hours(remaining)} remaining before bundle deadline ({tu.fmt_human(lim.deadline)})")
+        f"As of {tu.fmt_human(now, tz=tz)}: bundle effective elapsed {tu.fmt_hours(lim.elapsed_h)} / approved total {tu.fmt_hours(lim.total_h)} "
+        f"— {lim.judgement}, {tu.fmt_hours(remaining)} remaining before bundle deadline ({tu.fmt_human(lim.deadline, tz=tz)})")
     for s in compute_schedule(plan, pol):
         t = s.task
         if t.started is None or t.started > now:
@@ -426,7 +432,7 @@ def render_now_notes(plan: Plan, now: datetime, pol: policy_mod.PhasePolicy | No
         verdict = limits.judge_task(t.hours, elapsed, t.approval_wait_h, pol)
         state = "finished" if end is t.finished else "in-progress"
         lines.append(
-            f"- {t.id}: started {tu.fmt_human(t.started)}, {state} elapsed {tu.fmt_hours(elapsed - t.approval_wait_h)} "
+            f"- {t.id}: started {tu.fmt_human(t.started, tz=tz)}, {state} elapsed {tu.fmt_hours(elapsed - t.approval_wait_h)} "
             f"— {verdict} (tier-1 {tu.fmt_hours(s.warn_at_h)}, tier-2 {tu.fmt_hours(s.stop_at_h)})")
     return lines
 
@@ -449,9 +455,9 @@ def _atomic_write_bytes(path: Path, data: bytes) -> None:
         raise
 
 
-def write_table(plan_path, md_path, pol: policy_mod.PhasePolicy | None = None) -> str:
+def write_table(plan_path, md_path, pol: policy_mod.PhasePolicy | None = None, *, tz: tu.timezone | ZoneInfo | None = None) -> str:
     plan = load_plan(plan_path)
-    table = render_table(plan, pol)
+    table = render_table(plan, pol, tz=tz)
     md = Path(md_path)
     try:
         data = md.read_bytes()
@@ -642,7 +648,7 @@ def _set_key_in_block(lines: list[str], start: int, end: int, key_col: int, key:
         else:
             tail = (" " + rest.strip()) if rest.strip() else ""
         sep = gap if gap else " "
-        out[idx] = f"{prefix}{label}{colon}{sep}{value_text}{tail}{line_eol}"
+        out[idx] = f"{prefix}{label}{colon}{sep}{value_text}{tail}{line_eol or eol}"
         return out
     last = start
     for i in range(start, end):
@@ -665,13 +671,13 @@ def set_status(plan_path, task_id: str, status: str, started: str | None = None,
     if task_id not in raw_ids:
         known = ", ".join(str(i) for i in raw_ids if i)
         raise PlanError([f"Task id '{task_id}' not found in plan (known IDs: {known})"])
-    if "\n" in status or "\r" in status:
-        raise PlanError(["Status string cannot contain newline characters"])
+    if "\n" in status or "\r" in status or not status.strip():
+        raise PlanError(["Status string must be non-empty and cannot contain newline characters"])
     new_values: dict[str, str] = {"status": status}
     for key, raw in (("started", started), ("finished", finished)):
         if raw is not None:
             try:
-                new_values[key] = tu.fmt_iso_kst(tu.parse_iso(raw, f"--{key}"))
+                new_values[key] = tu.fmt_iso(tu.parse_iso(raw, f"--{key}"), preserve_offset=True)
             except tu.TimeError as exc:
                 raise PlanError([str(exc)]) from None
 
@@ -708,6 +714,12 @@ def set_status(plan_path, task_id: str, status: str, started: str | None = None,
             t.update(new_values)
     if after != expected:
         raise PlanError(["Edited output mutated unintended fields — file left unchanged"])
+
+    # Run full plan validation before writing so invalid edits (e.g., finished < started) are rejected cleanly.
+    validated_plan, val_errors, _ = parse_plan(after, path)
+    if validated_plan is None or val_errors:
+        raise PlanError(val_errors or ["Updated plan failed schema validation — file left unchanged"])
+
     if new_text != text:
         _atomic_write_bytes(path, new_text.encode("utf-8"))
     return list(new_values)
@@ -715,6 +727,7 @@ def set_status(plan_path, task_id: str, status: str, started: str | None = None,
 
 def approve(plan_path) -> tuple[bool, float, float | None]:
     path = Path(plan_path)
+    raw_before = read_yaml_file(path)
     plan = load_plan(path)
     mk = makespan_h(plan)
     if plan.approved_total_h is not None:
@@ -733,20 +746,39 @@ def approve(plan_path) -> tuple[bool, float, float | None]:
             break
         if t0_idx is None and re.match(r"^t0\s*:", body):
             t0_idx = i
-    if existing is not None:
-        body, line_eol = _strip_eol(lines[existing])
-        m = re.match(r"^(approved_total_h\s*:\s*)(.*)$", body)
-        assert m is not None
-        prefix, rest = m.group(1), m.group(2)
-        _token, tail = _split_value(rest) if rest.strip() and not rest.lstrip().startswith("#") else ("", (" " + rest.strip()) if rest.strip() else "")
-        lines[existing] = f"{prefix}{value_text}{tail}{line_eol}"
-    else:
-        insert_at = (t0_idx + 1) if t0_idx is not None else 1
-        lines.insert(insert_at, f"approved_total_h: {value_text}{eol}")
-    new_text = "".join(lines)
-    after = yaml.safe_load(new_text)
+    try:
+        if existing is not None:
+            body, line_eol = _strip_eol(lines[existing])
+            m = re.match(r"^(approved_total_h\s*:)(\s*)(.*)$", body)
+            if m is None:
+                raise LineEditError("Malformed approved_total_h line")
+            label_colon, gap, rest = m.group(1), m.group(2), m.group(3)
+            _value_span_check(lines, existing, len(lines), 0)
+            if rest.strip() and not rest.lstrip().startswith("#"):
+                _token, tail = _split_value(rest)
+            else:
+                tail = (" " + rest.strip()) if rest.strip() else ""
+            sep = gap if gap else " "
+            lines[existing] = f"{label_colon}{sep}{value_text}{tail}{line_eol or eol}"
+        else:
+            insert_at = (t0_idx + 1) if t0_idx is not None else 1
+            if insert_at - 1 >= 0 and insert_at - 1 < len(lines) and not lines[insert_at - 1].endswith(("\n", "\r")):
+                lines[insert_at - 1] = lines[insert_at - 1] + eol
+            lines.insert(min(insert_at, len(lines)), f"approved_total_h: {value_text}{eol}")
+        new_text = "".join(lines)
+        after = yaml.safe_load(new_text)
+    except (LineEditError, yaml.YAMLError) as exc:
+        raise PlanError([f"Failed to record approved_total_h safely ({exc}) — file left unchanged"]) from None
+
+    expected = copy.deepcopy(raw_before)
+    assert isinstance(expected, dict)
+    expected["approved_total_h"] = float(value_text)
     if not isinstance(after, dict) or abs(float(after.get("approved_total_h", -1)) - value) > 1e-9:
         raise PlanError(["Failed to verify written approved_total_h value — file left unchanged"])
+    after_cmp = dict(after)
+    after_cmp["approved_total_h"] = float(after_cmp["approved_total_h"])
+    if after_cmp != expected:
+        raise PlanError(["Approval edit mutated unintended YAML fields — file left unchanged"])
     _atomic_write_bytes(path, new_text.encode("utf-8"))
     return True, value, mk
 
@@ -758,6 +790,7 @@ def _build_parser():
         error_exit=1,
     )
     parser.add_argument("--policy", default=None, help="Path to phase policy YAML")
+    parser.add_argument("--timezone", default=None, help="Display timezone (default: UTC or PK_TIMEZONE)")
     sub = parser.add_subparsers(dest="cmd", required=True, metavar="<command>")
     p_check = sub.add_parser("check", help="Validate plan syntax, task DAG, and duration estimates")
     p_check.add_argument("plan", help="Path to plan YAML")
@@ -782,6 +815,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
         pol = policy_mod.load_policy(args.policy)
+        tz = tu.parse_timezone(args.timezone) if args.timezone else None
         if args.cmd == "check":
             plan = load_plan(args.plan)
             for w in plan.warnings:
@@ -792,14 +826,14 @@ def main(argv: list[str] | None = None) -> int:
             plan = load_plan(args.plan)
             for w in plan.warnings:
                 print(f"warning: {w}", file=sys.stderr)
-            out = render_table(plan, pol)
+            out = render_table(plan, pol, tz=tz)
             if args.now:
                 now = tu.parse_iso(args.now, "--now")
-                out += "\n\n" + "\n".join(render_now_notes(plan, now, pol))
+                out += "\n\n" + "\n".join(render_now_notes(plan, now, pol, tz=tz))
             print(out)
             return 0
         if args.cmd == "write":
-            write_table(args.plan, args.md, pol)
+            write_table(args.plan, args.md, pol, tz=tz)
             print(f"Updated Markdown table: {args.md}")
             return 0
         if args.cmd == "set-status":

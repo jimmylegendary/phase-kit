@@ -1,7 +1,9 @@
 """Standalone multi-repository, multi-session sandbox generator and 8-scenario fault-injection benchmark runner.
 
-Provisions real isolated git repositories under /tmp across 3 role sessions (prism-supervisor, prism-core,
-prism-service) to empirically verify every layer of phase-kit without touching external systems.
+Provisions 5 isolated git repositories under /tmp (`prism-core`, `prism-service`, `prism-service-prod`,
+`prism-docs` [public], and `prism-ledger`) across 3 role sessions (`prism-supervisor`, `prism-core`,
+`prism-service`) to empirically verify every layer of phase-kit — including live pytest regression gates
+and independent round replay comparison — without touching external systems.
 
 CLI:
   python -m phase_kit.bench [--json]
@@ -10,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -19,7 +22,7 @@ from typing import Any
 
 import yaml
 
-from phase_kit import compiler, limits, plan, render, timeutil as tu
+from phase_kit import compiler, limits, plan, render, resources, timeutil as tu
 from phase_kit.executors import LocalBenchAdapter, compare_recorded_round
 
 
@@ -54,13 +57,30 @@ def _git_commit_files(repo_dir: Path, files: dict[str, str], msg: str) -> str:
         fp = repo_dir / rel
         fp.parent.mkdir(parents=True, exist_ok=True)
         fp.write_text(content, encoding="utf-8")
-        subprocess.run(["git", "add", rel], cwd=repo_dir, check=True)
+        subprocess.run(["git", "add", "--", rel], cwd=repo_dir, check=True)
     subprocess.run(["git", "commit", "-q", "-m", msg], cwd=repo_dir, check=True)
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo_dir, text=True).strip()
 
 
+def _run_repo_pytest(repo_dir: Path) -> tuple[bool, str]:
+    """Run real pytest against `repo_dir/tests` without writing bytecode or `.pytest_cache` into the git worktree."""
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(repo_dir)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    cp = subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", str(repo_dir / "tests")],
+        cwd=repo_dir,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    out = (cp.stdout + "\n" + cp.stderr).strip()
+    return cp.returncode == 0, out
+
+
 def create_prism_sandbox(base_dir: Path) -> PrismSandbox:
-    """Create 3 role profiles (supervisor, core, service) across isolated git repositories (multi-repo + shared public write_scope)."""
+    """Create 3 role profiles (supervisor, core, service) across 5 isolated git repositories."""
     repos_root = base_dir / "repos"
     core_repo = repos_root / "prism-core"
     service_repo = repos_root / "prism-service"
@@ -104,7 +124,7 @@ def create_prism_sandbox(base_dir: Path) -> PrismSandbox:
     pack_yaml = {
         "schema_version": 1,
         "name": "prism-bench-pack",
-        "description": "Synthetic 3-session multi-repo + shared-repo write_scope benchmark pack",
+        "description": "Synthetic 3-session, 5-repository (multi-repo + shared public write_scope) benchmark pack",
         "profiles_dir": "profiles",
         "lessons_file": "lessons.yaml",
         "lessons_mode": "overlay",
@@ -175,7 +195,7 @@ def create_prism_sandbox(base_dir: Path) -> PrismSandbox:
                 "prism-docs": ["docs/core/"],
             },
             "read_only": ["docs/00-charter.md"],
-            "test_commands": [{"name": "pytest-core", "cmd": f"pytest -q {core_repo}/tests"}],
+            "test_commands": [{"name": "pytest-core", "cmd": f"PYTHONPATH={core_repo} PYTHONDONTWRITEBYTECODE=1 pytest -p no:cacheprovider -q {core_repo}/tests"}],
             "evidence_root": str(evidence_root),
             "rules": ["Modify only prism-core and files under docs/core/ inside prism-docs."],
         },
@@ -197,7 +217,7 @@ def create_prism_sandbox(base_dir: Path) -> PrismSandbox:
                 "prism-docs": ["docs/service/"],
             },
             "read_only": ["docs/00-charter.md"],
-            "test_commands": [{"name": "pytest-service", "cmd": f"pytest -q {service_repo}/tests"}],
+            "test_commands": [{"name": "pytest-service", "cmd": f"PYTHONPATH={service_repo} PYTHONDONTWRITEBYTECODE=1 pytest -p no:cacheprovider -q {service_repo}/tests"}],
             "evidence_root": str(evidence_root),
             "rules": ["Modify only prism-service and files under docs/service/ inside prism-docs."],
         },
@@ -257,6 +277,7 @@ def _write_receipt(
     verdict: str = "done",
     files: list[str] | None = None,
     commits: list[str] | None = None,
+    pytest_output: str = "1 passed",
 ) -> None:
     payload = {
         "round": round_name,
@@ -266,11 +287,11 @@ def _write_receipt(
         "files": files or [],
         "commits": commits or [],
         "req_map": [
-            {"item": "(1)", "status": "done", "evidence": "pytest 2 passed"},
+            {"item": "(1)", "status": "done", "evidence": pytest_output},
             {"item": "(2)", "status": "done", "evidence": "docs updated cleanly"},
         ],
-        "commands": ["pytest -q"],
-        "evidence": "2 passed in 0.05s",
+        "commands": [{"cmd": "pytest -q", "result": pytest_output}],
+        "evidence": pytest_output,
         "blockers": [],
         "summary": "Implemented and verified within owned repository boundaries.",
         "guide_delta": "Finalized new function signature.",
@@ -278,6 +299,57 @@ def _write_receipt(
     p = Path(rcpt_path)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _execute_b01_core_round(sb: PrismSandbox, adapter: LocalBenchAdapter) -> Any:
+    core_spec = _write_round_spec(sb.root / "core-r1.yaml", "prism-core", "core-r1")
+    core_ir = compiler.compile_round(core_spec, pack_path=sb.pack_dir)
+
+    def core_worker(dplan):
+        c1 = _git_commit_files(
+            sb.core_repo,
+            {
+                "prism_core/__init__.py": (
+                    "def clamp(val: int, lo: int, hi: int) -> int:\n"
+                    "    return max(lo, min(hi, val))\n\n"
+                    "def span(lo: int, hi: int) -> int:\n"
+                    "    return max(0, hi - lo)\n"
+                ),
+                "tests/test_core.py": (
+                    "from prism_core import clamp, span\n\n"
+                    "def test_clamp():\n"
+                    "    assert clamp(5, 0, 3) == 3\n\n"
+                    "def test_span():\n"
+                    "    assert span(2, 7) == 5\n"
+                    "    assert span(7, 2) == 0\n"
+                ),
+            },
+            "T-CORE: add span helper and unit test",
+        )
+        c2 = _git_commit_files(
+            sb.docs_repo,
+            {"docs/core/index.md": "# Core Guide\n\n`span(lo, hi)` returns non-negative width.\n"},
+            "T-CORE: document span",
+        )
+        ok_test, test_out = _run_repo_pytest(sb.core_repo)
+        assert ok_test, f"core pytest failed: {test_out}"
+        assert dplan.receipt_path is not None
+        _write_receipt(
+            dplan.receipt_path,
+            round_name="core-r1",
+            profile="prism-core",
+            unit_id="U1",
+            files=["prism_core/__init__.py", "tests/test_core.py", "docs/core/index.md"],
+            commits=[f"prism-core:{c1}", f"prism-docs:{c2}"],
+            pytest_output=test_out,
+        )
+
+    return adapter.execute_round(
+        core_ir,
+        evidence_dir=sb.evidence_root / "core-r1",
+        worker_callbacks={"U1": core_worker},
+        gate_callback=lambda _g: "pass" if _run_repo_pytest(sb.core_repo)[0] else "fail",
+    )
 
 
 def run_all_bench_scenarios() -> dict[str, Any]:
@@ -288,8 +360,8 @@ def run_all_bench_scenarios() -> dict[str, Any]:
     def record(sid: str, title: str, passed: bool, detail: str) -> None:
         results_list.append({"id": sid, "title": title, "passed": passed, "detail": detail})
 
-    # B01: Healthy multi-session (core -> service) E2E + plan approval + report rendering + replay equivalence
-    with tempfile.TemporaryDirectory(prefix="pk-bench-b01-") as td:
+    # B01: Healthy multi-session (core -> service) E2E with REAL pytest execution + independent sandbox replay equivalence
+    with tempfile.TemporaryDirectory(prefix="pk-bench-b01-") as td, tempfile.TemporaryDirectory(prefix="pk-bench-b01-replay-") as td_rep:
         sb = create_prism_sandbox(Path(td))
         plan_path = sb.ledger_repo / "plan.yaml"
         plan_path.write_text(
@@ -305,7 +377,7 @@ def run_all_bench_scenarios() -> dict[str, Any]:
             "    units: [U1]\n"
             "    status: 'pending'\n"
             "  - id: T-SVC\n"
-            "    title: 'Extend service badge formatter'\n"
+            "    title: 'Add bracketed service badge helper'\n"
             "    model: 'worker'\n"
             "    hours: 1.0\n"
             "    depends_on: [T-CORE]\n"
@@ -315,25 +387,12 @@ def run_all_bench_scenarios() -> dict[str, Any]:
         )
         plan.approve(plan_path)
 
-        core_spec = _write_round_spec(sb.root / "core-r1.yaml", "prism-core", "core-r1")
-        core_ir = compiler.compile_round(core_spec, pack_path=sb.pack_dir)
+        core_res = _execute_b01_core_round(sb, adapter)
 
-        def core_worker(dplan):
-            c1 = _git_commit_files(
-                sb.core_repo,
-                {"prism_core/__init__.py": "def clamp(val: int, lo: int, hi: int) -> int:\n    return max(lo, min(hi, val))\n\ndef span(lo: int, hi: int) -> int:\n    return max(0, hi - lo)\n"},
-                "T-CORE: add span helper",
-            )
-            c2 = _git_commit_files(
-                sb.docs_repo,
-                {"docs/core/index.md": "# Core Guide\n\n`span(lo, hi)` returns non-negative width.\n"},
-                "T-CORE: document span",
-            )
-            assert dplan.receipt_path is not None
-            _write_receipt(dplan.receipt_path, round_name="core-r1", profile="prism-core", unit_id="U1", files=["prism_core/__init__.py", "docs/core/index.md"], commits=[c1, c2])
-
-        core_res = adapter.execute_round(core_ir, evidence_dir=sb.evidence_root / "core-r1", worker_callbacks={"U1": core_worker})
-        replay_ok = compare_recorded_round(core_res.receipts, core_res.receipts).equivalent
+        # Independent replay in a separate sandbox to verify true cross-run replay equivalence
+        sb_replay = create_prism_sandbox(Path(td_rep))
+        core_res_replay = _execute_b01_core_round(sb_replay, adapter)
+        replay_cmp = compare_recorded_round(core_res.receipts, core_res_replay.receipts, require_audited=True)
 
         svc_spec = _write_round_spec(sb.root / "svc-r1.yaml", "prism-service", "svc-r1")
         svc_ir = compiler.compile_round(svc_spec, pack_path=sb.pack_dir)
@@ -341,41 +400,70 @@ def run_all_bench_scenarios() -> dict[str, Any]:
         def svc_worker(dplan):
             c1 = _git_commit_files(
                 sb.service_repo,
-                {"prism_service/__init__.py": "def format_badge(label: str, score: int) -> str:\n    return f'[{label}:{score}]'\n"},
-                "T-SVC: bracket badge",
+                {
+                    "prism_service/__init__.py": (
+                        "def format_badge(label: str, score: int) -> str:\n"
+                        "    return f'{label}:{score}'\n\n"
+                        "def format_pill_badge(label: str, score: int) -> str:\n"
+                        "    return f'[{label}:{score}]'\n"
+                    ),
+                    "tests/test_service.py": (
+                        "from prism_service import format_badge, format_pill_badge\n\n"
+                        "def test_badge():\n"
+                        "    assert format_badge('ok', 1) == 'ok:1'\n\n"
+                        "def test_pill_badge():\n"
+                        "    assert format_pill_badge('ok', 1) == '[ok:1]'\n"
+                    ),
+                },
+                "T-SVC: add format_pill_badge preserving existing format_badge contract",
             )
             c2 = _git_commit_files(
                 sb.docs_repo,
-                {"docs/service/index.md": "# Service Guide\n\nBadges use `[label:score]` format.\n"},
-                "T-SVC: document badge",
+                {"docs/service/index.md": "# Service Guide\n\n`format_pill_badge` uses `[label:score]` format.\n"},
+                "T-SVC: document pill badge",
             )
+            ok_test, test_out = _run_repo_pytest(sb.service_repo)
+            assert ok_test, f"service pytest failed: {test_out}"
             assert dplan.receipt_path is not None
-            _write_receipt(dplan.receipt_path, round_name="svc-r1", profile="prism-service", unit_id="U1", files=["prism_service/__init__.py", "docs/service/index.md"], commits=[c1, c2])
+            _write_receipt(
+                dplan.receipt_path,
+                round_name="svc-r1",
+                profile="prism-service",
+                unit_id="U1",
+                files=["prism_service/__init__.py", "tests/test_service.py", "docs/service/index.md"],
+                commits=[f"prism-service:{c1}", f"prism-docs:{c2}"],
+                pytest_output=test_out,
+            )
 
-        svc_res = adapter.execute_round(svc_ir, evidence_dir=sb.evidence_root / "svc-r1", worker_callbacks={"U1": svc_worker})
-        ckpt_tmpl = (Path(__file__).resolve().parent.parent / "prompts" / "report_checkpoint.txt").read_text(encoding="utf-8")
+        svc_res = adapter.execute_round(
+            svc_ir,
+            evidence_dir=sb.evidence_root / "svc-r1",
+            worker_callbacks={"U1": svc_worker},
+            gate_callback=lambda _g: "pass" if (_run_repo_pytest(sb.core_repo)[0] and _run_repo_pytest(sb.service_repo)[0]) else "fail",
+        )
+        ckpt_tmpl = resources.builtin_path("prompts/report_checkpoint.txt").read_text(encoding="utf-8")
         rendered_report = render.fill(ckpt_tmpl, {
-            "checked_at": "12-22 07:00",
+            "checked_at": "12-22 07:00 UTC",
             "urgent_lines": "none",
             "request_rows": "| Prism P1 | done | next phase |",
             "plan_md_name": "PLAN.md",
             "plan_md": str(sb.ledger_repo / "PLAN.md"),
-            "plan_rows": "| T-CORE | Core range helper | 07:00 | +1.5h | +2h | done | ok |",
+            "plan_rows": "| T-CORE | Core range helper | 07:00 UTC | +1.5h | +2h | done | ok |",
             "bundle_limit_line": "T0 + 2h + 24h",
             "anomaly_rows": "| - | - | - | - |",
             "normal_line": "healthy",
-            "master_checked": "Verified 4 commits and write_scope compliance",
+            "master_checked": "Verified 4 commits, live pytest suites, and write_scope compliance",
             "worker_reported": "none",
         })
         ok_b01 = (
             core_res.stopped_reason is None
             and svc_res.stopped_reason is None
-            and core_res.gates_executed == ["gate-regression"]
-            and svc_res.gates_executed == ["gate-regression"]
-            and replay_ok
+            and core_res.gate_verdicts.get("gate-regression") == "pass"
+            and svc_res.gate_verdicts.get("gate-regression") == "pass"
+            and replay_cmp.equivalent
             and "Prism P1" in rendered_report
         )
-        record("B01", "Healthy multi-session (core -> service) E2E, gate, report, and round replay equivalence", ok_b01, "2 sessions, 4 commits audited cleanly + gate pass")
+        record("B01", "Healthy multi-session (core -> service) E2E, live pytest gate, report, and independent replay", ok_b01, "2 sessions, 4 commits, live pytest + independent replay verified")
 
     # B02: Fault injection — worker mutates sibling session's read_only repository
     with tempfile.TemporaryDirectory(prefix="pk-bench-b02-") as td:
@@ -384,7 +472,6 @@ def run_all_bench_scenarios() -> dict[str, Any]:
         ir = compiler.compile_round(spec, pack_path=sb.pack_dir)
 
         def rogue_readonly_worker(dplan):
-            # Service worker illegally edits and commits inside read_only prism-core
             c_bad = _git_commit_files(sb.core_repo, {"prism_core/__init__.py": "# hijacked\n"}, "illegal edit")
             assert dplan.receipt_path is not None
             _write_receipt(dplan.receipt_path, round_name="b02-r1", profile="prism-service", unit_id="U1", commits=[c_bad])
@@ -405,14 +492,13 @@ def run_all_bench_scenarios() -> dict[str, Any]:
     # B03: Fault injection — longest-prefix write_scope sub-directory invasion in shared repository
     with tempfile.TemporaryDirectory(prefix="pk-bench-b03-") as td:
         sb = create_prism_sandbox(Path(td))
-        # Supervisor owns top-level docs/, while docs/core/ is owned by prism-core via longer prefix
         spec = _write_round_spec(sb.root / "b03.yaml", "prism-supervisor", "b03-r1", two_units=True)
         ir = compiler.compile_round(spec, pack_path=sb.pack_dir)
 
         def scope_hijack_worker(dplan):
             c_bad = _git_commit_files(sb.docs_repo, {"docs/core/index.md": "# Edited by supervisor illegally\n"}, "hijack sub-scope")
             assert dplan.receipt_path is not None
-            _write_receipt(dplan.receipt_path, round_name="b03-r1", profile="prism-supervisor", unit_id="U1", commits=[c_bad])
+            _write_receipt(dplan.receipt_path, round_name="b03-r1", profile="prism-supervisor", unit_id="U1", files=["docs/core/index.md"], commits=[c_bad])
 
         res = adapter.execute_round(
             ir,
@@ -436,7 +522,7 @@ def run_all_bench_scenarios() -> dict[str, Any]:
                 "accidental host path and IP leak",
             )
             assert dplan.receipt_path is not None
-            _write_receipt(dplan.receipt_path, round_name="b04-r1", profile="prism-core", unit_id="U1", commits=[c_leak])
+            _write_receipt(dplan.receipt_path, round_name="b04-r1", profile="prism-core", unit_id="U1", files=["docs/core/index.md"], commits=[c_leak])
 
         res = adapter.execute_round(ir, evidence_dir=sb.evidence_root / "b04", worker_callbacks={"U1": leak_worker})
         leak_msgs = [v.message for v in res.audits["U1"].violations if v.code == "PUBLIC_REPO_LEAK"]
@@ -459,16 +545,17 @@ def run_all_bench_scenarios() -> dict[str, Any]:
             c1 = _git_commit_files(sb.core_repo, {"prism_core/extra.py": "X = 1\n"}, "clean commit")
             (sb.core_repo / "scratch_debug.log").write_text("untracked clutter\n", encoding="utf-8")
             assert dplan.receipt_path is not None
-            _write_receipt(dplan.receipt_path, round_name="b05-r1", profile="prism-core", unit_id="U1", commits=[c1])
+            _write_receipt(dplan.receipt_path, round_name="b05-r1", profile="prism-core", unit_id="U1", files=["prism_core/extra.py"], commits=[c1])
 
         res = adapter.execute_round(ir, evidence_dir=sb.evidence_root / "b05", worker_callbacks={"U1": dirty_worker})
         codes = {v.code for v in res.audits["U1"].violations}
         ok_b05 = in_repo_blocked and "REPO_DIRTY" in codes and res.gates_executed == []
         record("B05", "Reject in-repository receipt paths and catch untracked worktree files (repo_dirty)", ok_b05, f"in_repo_blocked={in_repo_blocked}, codes={sorted(codes)}")
 
-    # B06: Fault injection — catch fabricated / non-existent commit SHA in worker receipt
+    # B06: Fault injection — catch fabricated OR pre-existing baseline commit SHA claimed in worker receipt
     with tempfile.TemporaryDirectory(prefix="pk-bench-b06-") as td:
         sb = create_prism_sandbox(Path(td))
+        preexisting_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=sb.core_repo, text=True).strip()
         spec = _write_round_spec(sb.root / "b06.yaml", "prism-core", "b06-r1")
         ir = compiler.compile_round(spec, pack_path=sb.pack_dir)
 
@@ -479,13 +566,13 @@ def run_all_bench_scenarios() -> dict[str, Any]:
                 round_name="b06-r1",
                 profile="prism-core",
                 unit_id="U1",
-                commits=["deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"],
+                commits=[preexisting_head, "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"],
             )
 
         res = adapter.execute_round(ir, evidence_dir=sb.evidence_root / "b06", worker_callbacks={"U1": hallucinating_worker})
-        codes = {v.code for v in res.audits["U1"].violations}
-        ok_b06 = "FAKE_COMMIT_CLAIM" in codes and res.gates_executed == []
-        record("B06", "Catch fabricated non-existent commit SHA claimed in receipt", ok_b06, f"codes={sorted(codes)}")
+        fake_claims = [v for v in res.audits["U1"].violations if v.code == "FAKE_COMMIT_CLAIM"]
+        ok_b06 = len(fake_claims) == 2 and res.gates_executed == []
+        record("B06", "Catch both fabricated and pre-existing baseline commit SHAs claimed in receipt", ok_b06, f"fake_claims_caught={len(fake_claims)}")
 
     # B07: Fault injection — halt downstream unit (U2) and gates when goldfish reverify blockers remain
     with tempfile.TemporaryDirectory(prefix="pk-bench-b07-") as td:
@@ -497,7 +584,7 @@ def run_all_bench_scenarios() -> dict[str, Any]:
         def u1_ok(dplan):
             c1 = _git_commit_files(sb.core_repo, {"prism_core/u1.py": "A = 1\n"}, "u1")
             assert dplan.receipt_path is not None
-            _write_receipt(dplan.receipt_path, round_name="b07-r1", profile="prism-core", unit_id="U1", commits=[c1])
+            _write_receipt(dplan.receipt_path, round_name="b07-r1", profile="prism-core", unit_id="U1", files=["prism_core/u1.py"], commits=[c1])
 
         def u2_should_not_run(_dplan):
             nonlocal u2_called
@@ -508,6 +595,7 @@ def run_all_bench_scenarios() -> dict[str, Any]:
             evidence_dir=sb.evidence_root / "b07",
             worker_callbacks={"U1": u1_ok, "U2": u2_should_not_run},
             reverify_callback=lambda uid: 1 if uid == "U1" else 0,
+            gate_callback=lambda _g: "pass",
         )
         ok_b07 = (not u2_called) and res.gates_executed == [] and res.stopped_reason is not None and "reverify blocker(s) remaining (1)" in res.stopped_reason
         record("B07", "Halt downstream unit (U2) and gates when goldfish reverify blockers remain", ok_b07, res.stopped_reason or "")
@@ -529,13 +617,12 @@ def run_all_bench_scenarios() -> dict[str, Any]:
             encoding="utf-8",
         )
         plan.approve(pfile)
-        # Re-planning task hours from 2.0h -> 6.0h must NOT inflate locked approved_total_h (2.0h)
         pfile.write_text(pfile.read_text(encoding="utf-8").replace("hours: 2.0", "hours: 6.0"), encoding="utf-8")
         reloaded = plan.load_plan(pfile)
         fixed_total = plan.total_h(reloaded)
         t_warn = limits.judge_task(2.0, 3.2) == "warn"
         t_stop = limits.judge_task(2.0, 4.1) == "stop"
-        b_stop = plan.bundle_limit(reloaded, tu.parse_iso("2026-12-23T02:30:00+09:00")).judgement == "stop"  # 26.5h > 2.0h (locked) + 24h
+        b_stop = plan.bundle_limit(reloaded, tu.parse_iso("2026-12-23T02:30:00+09:00")).judgement == "stop"
         ok_b08 = (fixed_total == 2.0) and t_warn and t_stop and b_stop
         record("B08", "Immutable approved_total_h across re-planning and 1.5x/2x/+24h time limit verdicts", ok_b08, f"approved_total_h={fixed_total}h")
 
@@ -553,7 +640,7 @@ def run_all_bench_scenarios() -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="python -m phase_kit.bench",
-        description="Run the standalone 3-session, 4-repository, 8-scenario fault-injection benchmark.",
+        description="Run the standalone 3-session, 5-repository, 8-scenario fault-injection benchmark.",
     )
     ap.add_argument("--json", action="store_true", help="Emit JSON report")
     args = ap.parse_args(argv)

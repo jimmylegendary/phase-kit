@@ -1,12 +1,18 @@
 export const meta = /*@@META@@*/ { name: 'round-engine-template', description: 'Round engine template before generator substitution', phases: [{ title: 'Build', detail: 'Unit execution' }, { title: 'Gate', detail: 'End-of-round gates' }] }
 const SPEC = /*@@SPEC@@*/ null
 // [Round Engine — phase-kit] Generated from phase_kit/executors/round-engine.js.
-// All runtime parameters come from SPEC with zero hardcoded project data. Wall-clock Date calls are prohibited for deterministic replay.
+// All runtime parameters come from SPEC with zero hardcoded project data. Wall-clock clock calls are prohibited for deterministic replay.
 
 if (SPEC === null || typeof SPEC !== 'object') {
   throw new Error('This file is the uncompiled round-engine template — execute a script generated via the workflow-js adapter')
 }
-const OPT = Object.assign({ reverify_skip_small: true, facts_max_chars: 9000 }, SPEC.options || {})
+const OPT = Object.assign({
+  reverify_skip_small: true,
+  reverify_small_max_diff_lines: 50,
+  reverify_small_max_diff_files: 3,
+  stop_on_reverify_blocking: true,
+  facts_max_chars: 9000,
+}, SPEC.options || {})
 const P = SPEC.prompts || {}
 if (!P.common) throw new Error('SPEC.prompts.common is empty')
 const COMMON = P.common
@@ -21,11 +27,14 @@ const GATES = SPEC.gates || []
 const PRIOR = SPEC.prior || []
 
 const REQ = { type: 'array', items: { type: 'object', properties: { item: { type: 'string' }, status: { type: 'string', enum: ['done', 'partial', 'not_started', 'blocked'] }, evidence: { type: 'string' }, why: { type: 'string' } }, required: ['item', 'status', 'evidence'] } }
-const IMPL = { type: 'object', properties: { task: { type: 'string' }, verdict: { type: 'string', enum: ['done', 'partial', 'blocked'] }, files: { type: 'array', items: { type: 'string' } }, commits: { type: 'array', items: { type: 'string' } }, req_map: REQ, commands: { type: 'array', items: { type: 'object', properties: { cmd: { type: 'string' }, result: { type: 'string' } }, required: ['cmd', 'result'] } }, evidence: { type: 'array', items: { type: 'string' } }, blockers: { type: 'array', items: { type: 'string' } }, summary: { type: 'string' }, guide_delta: { type: 'string' }, diff_lines: { type: 'number' }, diff_files: { type: 'number' }, fail_to_pass: { type: 'array', items: { type: 'object', properties: { test: { type: 'string' }, before: { type: 'string' }, after: { type: 'string' } }, required: ['test', 'before', 'after'] } } }, required: ['task', 'verdict', 'files', 'commits', 'req_map', 'commands', 'evidence', 'blockers', 'summary', 'guide_delta'] }
+const IMPL = { type: 'object', properties: { task: { type: 'string' }, verdict: { type: 'string', enum: ['done', 'partial', 'blocked'] }, files: { type: 'array', items: { type: 'string' } }, commits: { type: 'array', items: { type: 'string' } }, req_map: REQ, commands: { type: 'array', items: { type: 'object', properties: { cmd: { type: 'string' }, result: { type: 'string' } }, required: ['cmd', 'result'] } }, evidence: { type: 'array', items: { type: 'string' } }, blockers: { type: 'array', items: { type: 'string' } }, summary: { type: 'string' }, guide_delta: { type: 'string' }, diff_lines: { type: 'number' }, diff_files: { type: 'number' }, independent_diff_verified: { type: 'boolean' }, fail_to_pass: { type: 'array', items: { type: 'object', properties: { test: { type: 'string' }, before: { type: 'string' }, after: { type: 'string' } }, required: ['test', 'before', 'after'] } } }, required: ['task', 'verdict', 'files', 'commits', 'req_map', 'commands', 'evidence', 'blockers', 'summary', 'guide_delta'] }
 const VERIFY4 = { type: 'object', properties: { task: { type: 'string' }, refuted: { type: 'boolean' }, checks: { type: 'array', items: { type: 'object', properties: { claim: { type: 'string' }, method: { type: 'string' }, ok: { type: 'boolean' }, note: { type: 'string' } }, required: ['claim', 'method', 'ok', 'note'] } }, blocking: { type: 'array', items: { type: 'string' } }, decision_request: { type: 'array', items: { type: 'string' } }, unverified: { type: 'array', items: { type: 'string' } }, note: { type: 'array', items: { type: 'string' } }, risky_spots: { type: 'array', items: { type: 'object', properties: { where: { type: 'string' }, why: { type: 'string' } }, required: ['where', 'why'] } }, guide_delta: { type: 'string' } }, required: ['task', 'refuted', 'checks', 'blocking', 'decision_request', 'unverified', 'note', 'risky_spots'] }
 const SMOKE = { type: 'object', properties: { task: { type: 'string' }, verdict: { type: 'string', enum: ['pass', 'fail', 'partial', 'blocked'] }, budget_exceeded: { type: 'boolean' }, runs: { type: 'array', items: { type: 'object', properties: { what: { type: 'string' }, result: { type: 'string' }, seconds: { type: 'number' }, peak_mem_gib: { type: 'number' } }, required: ['what', 'result'] } }, evidence: { type: 'array', items: { type: 'string' } }, blockers: { type: 'array', items: { type: 'string' } }, summary: { type: 'string' }, guide_delta: { type: 'string' } }, required: ['task', 'verdict', 'runs', 'evidence', 'blockers', 'summary'] }
 
-function modelOf(x, stage) { return (x && x.models && x.models[stage]) || SPEC.default_model || 'haiku' }
+function modelOf(x, stage) {
+  const m = (x && x.models && x.models[stage]) || SPEC.default_model
+  return (!m || m === 'default') ? 'haiku' : m
+}
 function effortOf(x, stage) { return (x && x.efforts && x.efforts[stage]) || SPEC.default_effort || 'max' }
 function opts(model, effort, label, phaseName, schema) { return { agentType: 'worker', model, effort, label, phase: phaseName, schema } }
 
@@ -56,11 +65,20 @@ function addCheck(x) { if (!gateChecklist.includes(x)) gateChecklist.push(x) }
 for (const f of SPEC.facts || []) addFact(f.id, f.text)
 
 function normItem(x) { const s = String(x); const m = s.match(/\((\d+)\)/) || s.match(/^\s*(\d+)/); return m ? `(${m[1]})` : s.trim() }
+function doneItemsSet(impl) {
+  const done = new Set()
+  for (const r of (impl && impl.req_map) || []) {
+    if (r && r.status === 'done' && String(r.evidence || '').trim().length > 0) {
+      done.add(normItem(r.item))
+    }
+  }
+  return done
+}
 function claimsOf(impl) { return { verdict: impl.verdict, commits: impl.commits || [], files: impl.files || [], req_map: (impl.req_map || []).map(r => ({ item: r.item, status: r.status, evidence: r.evidence, why: r.why })), blockers: impl.blockers || [] } }
 function mergeImpl(a, b) {
   const byItem = new Map((a.req_map || []).map(r => [normItem(r.item), r]))
   for (const r of b.req_map || []) byItem.set(normItem(r.item), r)
-  return { ...a, verdict: b.verdict, files: [...new Set([...(a.files || []), ...(b.files || [])])], commits: [...(a.commits || []), ...(b.commits || [])], req_map: [...byItem.values()], blockers: b.blockers || [], commands: [...(a.commands || []), ...(b.commands || [])], summary: `${a.summary} / continued: ${b.summary}`, diff_lines: (a.diff_lines || 0) + (b.diff_lines || 0), diff_files: (a.diff_files || 0) + (b.diff_files || 0) }
+  return { ...a, verdict: b.verdict, files: [...new Set([...(a.files || []), ...(b.files || [])])], commits: [...new Set([...(a.commits || []), ...(b.commits || [])])], req_map: [...byItem.values()], blockers: b.blockers || [], commands: [...(a.commands || []), ...(b.commands || [])], summary: `${a.summary} / continued: ${b.summary}`, diff_lines: (a.diff_lines || 0) + (b.diff_lines || 0), diff_files: (a.diff_files || 0) + (b.diff_files || 0) }
 }
 
 async function unit(t, L) {
@@ -74,12 +92,21 @@ async function unit(t, L) {
   const rec = { id: t.id, impl, cont: null, v: null, repair: null, reverify: null, reverifySkipped: false, smoke: null }
   if (!impl) { L.halt = `${t.id} implementation agent exited without result — halting downstream units`; L.rec = rec; log(L.halt); return rec }
   addFactL(L, `${t.id}/impl`, impl.guide_delta)
-  const closed = new Set((impl.req_map || []).filter(r => r.status === 'done' || r.status === 'blocked').map(r => normItem(r.item)))
-  const missing = ids.filter(i => !closed.has(i))
+  const doneInit = doneItemsSet(impl)
+  const missing = ids.filter(i => !doneInit.has(i))
   if (missing.length > 0 && impl.verdict !== 'blocked') {
     const cont = await agent(`${COMMON}${PN}${factsBlock(L)}\n\n[Continue Implementation — ${t.id} ${t.title}] Remaining items: ${missing.join(', ')}.\nOriginal instructions: ${t.prompt}\nAcceptance criteria:\n${acceptText}\nPrior implementer claims: ${JSON.stringify(claimsOf(impl))}\n\n${RET}`, opts(modelOf(t, 'impl-cont'), effortOf(t, 'impl-cont'), `impl-cont:${t.id}`, 'Build', IMPL))
     rec.cont = cont
-    if (cont) { addFactL(L, `${t.id}/impl-cont`, cont.guide_delta); impl = mergeImpl(impl, cont); rec.impl = impl }
+    if (!cont) {
+      L.halt = `${t.id} continuation agent exited without result while items [${missing.join(', ')}] remained incomplete — halting downstream units`
+      rec.impl = { ...impl, verdict: 'partial' }
+      L.rec = rec
+      log(L.halt)
+      return rec
+    }
+    addFactL(L, `${t.id}/impl-cont`, cont.guide_delta)
+    impl = mergeImpl(impl, cont)
+    rec.impl = impl
   }
   const v = await agent(`${COMMON}${factsBlock(L)}\n\n[Independent Verification — ${t.id} ${t.title}]\n${GOLDFISH}\n${VERIFY_RULE}\nAcceptance criteria:\n${acceptText}\nWork instructions: ${t.prompt}\nImplementer claims: ${JSON.stringify(claimsOf(impl))}`, opts(modelOf(t, 'verify'), effortOf(t, 'verify'), `verify:${t.id}`, 'Build', VERIFY4))
   rec.v = v
@@ -91,8 +118,24 @@ async function unit(t, L) {
   if ((v.blocking || []).length > 0) {
     const fix = await agent(`${COMMON}${PN}${factsBlock(L)}\n\n[Repair — ${t.id} ${t.title}] Fix strictly the blocking items.\nAcceptance criteria:\n${acceptText}\nBlocking items: ${JSON.stringify(v.blocking)}\n${RET}`, opts(modelOf(t, 'repair'), effortOf(t, 'repair'), `repair:${t.id}`, 'Build', IMPL))
     rec.repair = fix
-    if (fix) addFactL(L, `${t.id}/repair`, fix.guide_delta)
-    const small = OPT.reverify_skip_small && fix && fix.verdict === 'done' && typeof fix.diff_lines === 'number' && fix.diff_lines <= 50 && typeof fix.diff_files === 'number' && fix.diff_files <= 3 && (fix.fail_to_pass || []).length > 0
+    if (fix) {
+      addFactL(L, `${t.id}/repair`, fix.guide_delta)
+      impl = mergeImpl(impl, fix)
+      rec.impl = impl
+    }
+    // Never skip independent re-verification solely on worker self-reported diff counts; require independent_diff_verified === true and non-empty executed commands.
+    const small = (
+      OPT.reverify_skip_small === true
+      && fix
+      && fix.independent_diff_verified === true
+      && fix.verdict === 'done'
+      && typeof fix.diff_lines === 'number'
+      && fix.diff_lines <= OPT.reverify_small_max_diff_lines
+      && typeof fix.diff_files === 'number'
+      && fix.diff_files <= OPT.reverify_small_max_diff_files
+      && (fix.commands || []).length > 0
+      && (fix.fail_to_pass || []).length > 0
+    )
     if (small) {
       rec.reverifySkipped = true
     } else if (fix) {
@@ -101,7 +144,9 @@ async function unit(t, L) {
       if (v2) {
         addFactL(L, `${t.id}/reverify`, v2.guide_delta)
         const nb = (v2.blocking || []).length
-        if (nb > 0) L.halt = `${t.id} has ${nb} remaining blocking item(s) after reverify — halting downstream stages`
+        if (nb > 0 && OPT.stop_on_reverify_blocking !== false) {
+          L.halt = `${t.id} has ${nb} remaining blocking item(s) after reverify — halting downstream stages`
+        }
       } else {
         L.halt = `${t.id} reverify agent exited without result — halting downstream stages`
       }
@@ -109,7 +154,19 @@ async function unit(t, L) {
       L.halt = `${t.id} repair agent exited without result — halting downstream units`
     }
   }
-  if (impl.verdict === 'blocked' && t.stop_on_blocked && !L.halt) L.halt = `${t.id} implementation blocked — halting downstream units`
+  const finalDone = doneItemsSet(rec.impl)
+  const stillMissing = ids.filter(i => !finalDone.has(i))
+  if (stillMissing.length > 0) {
+    if (rec.impl && rec.impl.verdict === 'done') {
+      rec.impl = { ...rec.impl, verdict: 'partial' }
+    }
+    if (!L.halt) {
+      L.halt = `${t.id} acceptance criteria incomplete (${stillMissing.join(', ')}) — halting downstream stages`
+    }
+  }
+  if (rec.impl && rec.impl.verdict === 'blocked' && t.stop_on_blocked && !L.halt) {
+    L.halt = `${t.id} implementation blocked — halting downstream units`
+  }
   if (t.smoke && !L.halt) {
     rec.smoke = await agent(`${COMMON}${factsBlock(L)}\n\n[Smoke — ${t.id}] ${t.smoke}\nChecklist items: ${JSON.stringify(unv)}\n${RET_SMOKE}`, opts(modelOf(t, 'smoke'), effortOf(t, 'smoke'), `smoke:${t.id}`, 'Build', SMOKE))
     if (rec.smoke) addFactL(L, `${t.id}/smoke`, rec.smoke.guide_delta)
@@ -125,7 +182,8 @@ async function roundGate(g) {
   if (stopped) { log(`${g.name}: skipped — ${stopped}`); return null }
   const uniq = [...new Set(gateChecklist)]
   const list = g.with_checklist ? `\nChecklist items forwarded from unit verification (${uniq.length}): ${JSON.stringify(uniq)}` : ''
-  const res = await agent(`${COMMON}${factsBlock()}\n\n${GATE_COMMON}\n\n[${g.name}] ${g.prompt}${list}\n${RET_GATE}`, opts(g.model || SPEC.default_model || 'haiku', g.effort || SPEC.default_effort || 'max', g.name, 'Gate', SMOKE))
+  const gModel = (!g.model || g.model === 'default') ? modelOf(null, 'gate') : g.model
+  const res = await agent(`${COMMON}${factsBlock()}\n\n${GATE_COMMON}\n\n[${g.name}] ${g.prompt}${list}\n${RET_GATE}`, opts(gModel, g.effort || SPEC.default_effort || 'max', g.name, 'Gate', SMOKE))
   if (!res) { stopped = `${g.name} exited without result — halting subsequent gates`; return null }
   addFact(g.name, `${res.verdict}: ${res.summary} ${res.guide_delta || ''}`, 2000)
   if (g.stop_on_fail && res.verdict !== 'pass') stopped = `${g.name} verdict=${res.verdict} — halting`

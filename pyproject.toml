@@ -18,3 +18,13 @@ dev = [
 
 [tool.setuptools.packages.find]
 include = ["phase_kit*"]
+
+[tool.setuptools.package-data]
+"phase_kit" = [
+  "_bundled/policies/*.yaml",
+  "_bundled/lessons/*.yaml",
+  "_bundled/prompts/*.txt",
+  "_bundled/packs/default/*.yaml",
+  "_bundled/skill_templates/*.tmpl",
+]
+"phase_kit.executors" = ["*.js"]

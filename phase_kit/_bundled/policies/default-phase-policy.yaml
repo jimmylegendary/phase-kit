@@ -1,0 +1,59 @@
+# policies/default-phase-policy.yaml — Default phase policy pack v1
+# Defines phase execution rules (progressive resolution, 1.5x/2x/+24h time limits,
+# 4-bucket goldfish pre-review, halt on unresolved reverify blockers, and 5 evolution triggers)
+# as declarative policy data rather than hardcoded engine constants.
+schema_version: 1
+name: default-phase-policy
+version: "1.0.0"
+description: "Progressive resolution, two-tier task limits (1.5x/+30m warn, 2x/+1h stop), immutable phase deadline (approved total + 24h), zero-context goldfish pre-review & verification, and 5-trigger conditional evolution policy"
+
+progressive_resolution:
+  require_demo_scenario: true
+  require_regression_gate: true
+  forbid_skip_and_xfail: true
+
+time_limits:
+  task_warn_factor: 1.5
+  task_warn_min_extra_h: 0.5
+  task_stop_factor: 2.0
+  task_stop_min_extra_h: 1.0
+  bundle_grace_h: 24.0
+  exclude_only_approval_wait: true
+
+goldfish_review:
+  prereview_required: true
+  prereview_max_findings: 15
+  prereview_categories:
+    - id: A
+      name: Blocker
+      description: "Execution will fail or violate boundaries as written (missing paths/flags/markers, ownership conflict, lock deadlock, port/resource collision)"
+    - id: B
+      name: Ambiguity
+      description: "Instructions workers could interpret differently, or unclear pass/fail boundaries"
+    - id: C
+      name: Risk & Waste
+      description: "Redundant heavy test runs, host load pressure, or repository pollution (repo_dirty) risk"
+    - id: D
+      name: Minor & Missing Check
+      description: "Additional checks worth verifying during the end-of-round gate or lead audit"
+  verify_buckets:
+    - blocking
+    - decision_request
+    - unverified
+    - note
+  stop_on_reverify_blocking: true
+  reverify_skip_small_default: true
+  reverify_small_max_diff_lines: 50
+  reverify_small_max_diff_files: 3
+
+evolution_triggers:
+  - id: T1
+    title: "User correction or rejection"
+  - id: T2
+    title: "Post-hoc measurement or verification blind spot"
+  - id: T3
+    title: "Budget overrun or unit rework"
+  - id: T4
+    title: "Recurring improvised procedure missing from skill"
+  - id: T5
+    title: "Canonical operational fact change"

@@ -10,12 +10,12 @@ units:
     title: "Implement pagination cursor signature validator"
     accept:
       - "Add cursor signature verification helper in acme-core and pass pytest-core"
-      - "Sync cursor schema fields in promoted acme-contracts and commit cleanly"
+      - "Sync cursor schema fields in promoted acme-contracts and pass contract validation"
     prompt: "Update cursor validation logic in acme-core alongside the contract schema in acme-contracts, committing modified files by explicit path."
-    smoke: "cd /srv/acme/repos/acme-core && pytest -q"
+    smoke: "cd /srv/acme/repos/acme-core && pytest -q && cd /srv/acme/repos/acme-contracts && pytest -q"
     stop_on_blocked: true
 gates:
   - name: gate-contracts
-    prompt: "cd /srv/acme/repos/acme-core && pytest -q"
+    prompt: "cd /srv/acme/repos/acme-core && pytest -q && cd /srv/acme/repos/acme-contracts && pytest -q"
     with_checklist: true
     stop_on_fail: true

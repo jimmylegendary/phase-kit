@@ -7,7 +7,7 @@ import pytest
 import yaml
 
 from phase_kit import compiler, schema
-from phase_kit.executors import get_adapter
+from phase_kit.executors import QuotaSnapshot, get_adapter
 
 ROOT = Path(__file__).resolve().parent.parent
 MULTI_REPO_PACK = ROOT / "examples" / "multi-repo-pack"
@@ -19,6 +19,8 @@ def test_multi_repo_example_pack_compiles_and_enforces_ownership_and_routing(tmp
     ir = compiler.compile_round(sample_round, pack_path=MULTI_REPO_PACK)
     assert ir.target_workspace_id == "ws_acme_core"
     assert "Additional work repository: **/srv/acme/repos/acme-contracts**" in ir.common
+    # Promoted read_only repository without explicit push config must NOT invent git push origin main
+    assert "git push origin main`." not in ir.common.splitlines()[2]
 
     adapter = get_adapter("managed-worker")
     pre = adapter.prepare_prereview(ir).prompt
@@ -45,10 +47,14 @@ def test_multi_repo_example_pack_compiles_and_enforces_ownership_and_routing(tmp
     with pytest.raises(ValueError, match="resides inside repository"):
         adapter.prepare_unit(ir, "U1", receipt_path="/srv/acme/repos/acme-core/leak.json")
 
-    # 4) Enforce opt-in routing_policy forbidden model patterns
+    # 4) Enforce opt-in routing_policy forbidden patterns, allowed_pools, and quota exhaustion
     with pytest.raises(ValueError, match="Routing policy violation"):
         adapter.select_worker(ir, "vendor/model-deprecated-preview-1")
-    ok_target = adapter.select_worker(ir, "claude/sonnet")
+    with pytest.raises(ValueError, match="not in allowed_pools"):
+        adapter.select_worker(ir, "unapproved-vendor/custom-model")
+    with pytest.raises(ValueError, match="quota violation"):
+        adapter.select_worker(ir, "claude/sonnet", quota=QuotaSnapshot(pools={"claude/sonnet": {"remainingPct": 0}}))
+    ok_target = adapter.select_worker(ir, "claude/sonnet", quota=QuotaSnapshot(pools={"claude/sonnet": {"remainingPct": 80}}))
     assert ok_target.workspace_id == "ws_acme_core"
 
 
@@ -72,11 +78,22 @@ def test_shared_monorepo_example_pack_enforces_longest_prefix_write_scope(tmp_pa
     assert schema.check_write_scope_access(engine, "atlas", "packages/eval/runner.py", profiles)[0] is False
     assert schema.check_write_scope_access(eval_p, "atlas", "packages/eval/runner.py", profiles)[0] is True
 
-    # 3) Packs with routing_policy=None impose zero worker model restrictions
-    spec = {
-        "meta": {"name": "atlas-r1", "description": "Engine module optimization"},
+    # 3) Packs with routing_policy=None impose zero worker model restrictions, while policy enforces regression gates
+    gateless_spec = {
+        "meta": {"name": "atlas-gateless", "description": "Missing gate check"},
         "profile": "atlas-engine",
         "units": [{"id": "U1", "title": "Optimize engine", "accept": ["Pass unit tests"], "prompt": "Implement optimization."}],
+    }
+    gp = tmp_path / "atlas-gateless.yaml"
+    gp.write_text(yaml.safe_dump(gateless_spec, allow_unicode=True), encoding="utf-8")
+    with pytest.raises(compiler.CompileError, match="requires at least one end-of-round regression gate"):
+        compiler.compile_round(gp, pack_path=SHARED_MONO_PACK)
+
+    spec = {
+        **gateless_spec,
+        "meta": {"name": "atlas-r1", "description": "Engine module optimization"},
+        "default_model": "codex/gpt-5.4",
+        "gates": [{"name": "gate-engine", "prompt": "pytest -q tests/engine", "stop_on_fail": True}],
     }
     sp = tmp_path / "atlas-r1.yaml"
     sp.write_text(yaml.safe_dump(spec, allow_unicode=True), encoding="utf-8")

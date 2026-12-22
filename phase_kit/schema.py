@@ -10,6 +10,7 @@ Supported topologies:
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,9 +18,8 @@ from typing import Any
 
 import yaml
 
-ROOT = Path(__file__).resolve().parent.parent
-CORE_LESSONS_PATH = ROOT / "lessons" / "core.yaml"
-DEFAULT_PACK_PATH = ROOT / "packs" / "default" / "pack.yaml"
+from phase_kit import resources
+from phase_kit import timeutil as tu
 
 NAME_RE = re.compile(r"^[a-z0-9-]+$")
 ID_RE = re.compile(r"^[A-Za-z0-9-]+$")
@@ -86,11 +86,45 @@ def _is_int(x: Any) -> bool:
 
 
 def _is_num(x: Any) -> bool:
-    return isinstance(x, (int, float)) and not isinstance(x, bool)
+    return tu.is_finite_num(x)
 
 
 def _is_str_list(x: Any) -> bool:
     return isinstance(x, list) and all(isinstance(i, str) for i in x)
+
+
+def _is_same_or_subpath(child: str, parent: str) -> bool:
+    """Check whether child is equal to or inside parent under both lexical and canonical realpath forms."""
+    for c_raw, p_raw in (
+        (Path(os.path.normpath(child)), Path(os.path.normpath(parent))),
+        (Path(os.path.realpath(child)), Path(os.path.realpath(parent))),
+    ):
+        if c_raw == p_raw or c_raw.is_relative_to(p_raw):
+            return True
+    return False
+
+
+def normalize_rel_scope_prefix(raw_pref: str) -> str | None:
+    """Validate and normalize a repo-relative scope prefix without corrupting dotfile names like '.github/'."""
+    if not isinstance(raw_pref, str) or not raw_pref:
+        return None
+    if any(ch in raw_pref for ch in ("\x00", "\n", "\r", "\t", "\\")):
+        return None
+    if raw_pref != raw_pref.strip() and not raw_pref.strip():
+        return None
+    if raw_pref.startswith("/"):
+        return None
+    pref = raw_pref[2:] if raw_pref.startswith("./") else raw_pref
+    if not pref or pref.startswith("/"):
+        return None
+    is_dir = pref.endswith("/")
+    core = pref.rstrip("/")
+    if not core:
+        return None
+    parts = core.split("/")
+    if any(seg in ("", ".", "..") for seg in parts):
+        return None
+    return "/".join(parts) + ("/" if is_dir else "")
 
 
 def load_yaml_file(path: Path, label: str) -> Any:
@@ -113,7 +147,7 @@ def _resolve_rel(base_dir: Path, raw: str | None, default_rel: str | None = None
 
 def load_pack(pack_path_or_dir: str | Path | None = None) -> ProjectPack:
     if pack_path_or_dir is None:
-        pack_file = DEFAULT_PACK_PATH
+        pack_file = resources.builtin_path("packs/default/pack.yaml")
     else:
         cand = Path(pack_path_or_dir)
         pack_file = (cand / "pack.yaml") if cand.is_dir() else cand
@@ -143,11 +177,16 @@ def load_pack(pack_path_or_dir: str | Path | None = None) -> ProjectPack:
     if rp_raw is not None:
         if not isinstance(rp_raw, dict):
             raise SchemaError("routing_policy must be a mapping or null")
+        min_share_raw = rp_raw.get("min_pool_share") or {}
+        if not isinstance(min_share_raw, dict) or not all(
+            isinstance(k, str) and _is_num(v) and 0.0 <= float(v) <= 1.0 for k, v in min_share_raw.items()
+        ):
+            raise SchemaError("routing_policy.min_pool_share must map pool names to finite shares in [0.0, 1.0]")
         rp = RoutingPolicy(
             usage_check_cmd=rp_raw.get("usage_check_cmd"),
             forbidden_patterns=tuple(rp_raw.get("forbidden_patterns") or ()),
             allowed_pools=tuple(rp_raw.get("allowed_pools") or ()),
-            min_pool_share=dict(rp_raw.get("min_pool_share") or {}),
+            min_pool_share={k: float(v) for k, v in min_share_raw.items()},
             guidance=rp_raw.get("guidance"),
         )
 
@@ -250,7 +289,9 @@ def normalize_and_validate_profile(
     repos_in = raw.get("repos")
     repos: list[dict[str, Any]] = []
     work_paths: list[str] = []
+    all_repo_locations: list[str] = []
     repo_names: set[str] = set()
+    repo_roles_by_name: dict[str, str] = {}
     repo_paths: set[str] = set()
     if not isinstance(repos_in, list) or not repos_in:
         errs.append(f"{p}: repos must be a non-empty list")
@@ -269,20 +310,32 @@ def normalize_and_validate_profile(
                 errs.append(f"{p}: duplicate repository name: {rname}")
             else:
                 repo_names.add(rname)
-            if not isinstance(rpath, str) or not rpath.startswith("/"):
-                errs.append(f"{p}: repos[{i}].path must be an absolute path ({rpath!r})")
+            if not isinstance(rpath, str) or not rpath.startswith("/") or ".." in Path(rpath).parts:
+                errs.append(f"{p}: repos[{i}].path must be a normalized absolute path without '..' ({rpath!r})")
             elif rpath in repo_paths:
                 errs.append(f"{p}: duplicate repository path: {rpath}")
             else:
                 repo_paths.add(rpath)
+                all_repo_locations.append(rpath)
             if rrole not in REPO_ROLES:
                 errs.append(f"{p}: repos[{i}].role must be one of work, read_only, forbidden ({rrole!r})")
-            elif rrole == "work" and isinstance(rpath, str):
-                work_paths.append(rpath)
+            else:
+                if isinstance(rname, str) and rname.strip():
+                    repo_roles_by_name[rname] = rrole
+                if rrole == "work" and isinstance(rpath, str) and rpath.startswith("/"):
+                    work_paths.append(rpath)
             vis = r.get("visibility", "private")
             if vis not in VISIBILITIES:
                 errs.append(f"{p}: invalid repos[{i}].visibility ({vis!r})")
-            for opt_k in ("branch", "push", "worktree", "notes"):
+            wt = r.get("worktree")
+            if wt is not None:
+                if not isinstance(wt, str) or not wt.startswith("/") or ".." in Path(wt).parts:
+                    errs.append(f"{p}: repos[{i}].worktree must be an absolute path without '..'")
+                else:
+                    all_repo_locations.append(wt)
+                    if rrole == "work":
+                        work_paths.append(wt)
+            for opt_k in ("branch", "push", "notes"):
                 if r.get(opt_k) is not None and (not isinstance(r[opt_k], str) or not r[opt_k].strip()):
                     errs.append(f"{p}: repos[{i}].{opt_k} must be a non-empty string")
             repos.append({
@@ -291,7 +344,7 @@ def normalize_and_validate_profile(
                 "role": rrole,
                 "branch": r.get("branch"),
                 "push": r.get("push"),
-                "worktree": r.get("worktree"),
+                "worktree": wt,
                 "visibility": vis,
                 "notes": r.get("notes"),
             })
@@ -302,32 +355,46 @@ def normalize_and_validate_profile(
         errs.append(f"{p}: write_scope must be a mapping {{<repo_name>: [<relative_prefix>...]}}")
     else:
         for rname, prefixes in ws_in.items():
-            if not isinstance(rname, str) or not _is_str_list(prefixes) or not prefixes:
+            if not isinstance(rname, str) or rname not in repo_names:
+                errs.append(f"{p}: write_scope references undeclared repository '{rname}' (declared: {sorted(repo_names)})")
+                continue
+            if repo_roles_by_name.get(rname) == "forbidden":
+                errs.append(f"{p}: write_scope cannot be declared on forbidden repository '{rname}'")
+                continue
+            if not _is_str_list(prefixes) or not prefixes:
                 errs.append(f"{p}: write_scope.{rname} must be a non-empty list of strings")
                 continue
             cleaned_p: list[str] = []
             for pref in prefixes:
-                sp = pref.strip().lstrip("./")
-                if not sp or sp.startswith("/") or ".." in sp.split("/"):
-                    errs.append(f"{p}: write_scope.{rname} path '{pref}' must be a repo-relative path without '..'")
-                else:
-                    cleaned_p.append(sp)
+                norm_pref = normalize_rel_scope_prefix(pref)
+                if norm_pref is None:
+                    errs.append(f"{p}: write_scope.{rname} path {pref!r} must be a clean repo-relative path without leading '/' or '..'")
+                elif norm_pref not in cleaned_p:
+                    cleaned_p.append(norm_pref)
             write_scope[rname] = cleaned_p
 
     rop_in = raw.get("read_only_paths") or []
-    read_only_rel = raw.get("read_only") or []
+    read_only_rel_in = raw.get("read_only") or []
+    read_only_rel: list[str] = []
     if not _is_str_list(rop_in):
         errs.append(f"{p}: read_only_paths must be a list of strings")
         rop_in = []
-    if not _is_str_list(read_only_rel):
+    if not _is_str_list(read_only_rel_in):
         errs.append(f"{p}: read_only must be a list of strings")
-        read_only_rel = []
+        read_only_rel_in = []
+    else:
+        for ro_item in read_only_rel_in:
+            norm_ro = normalize_rel_scope_prefix(ro_item)
+            if norm_ro is None:
+                errs.append(f"{p}: read_only path {ro_item!r} must be a repo-relative path without leading '/' or '..'")
+            else:
+                read_only_rel.append(norm_ro)
     for pat in rop_in:
         if not pat.startswith("/"):
             errs.append(f"{p}: read_only_paths entries must be absolute paths ({pat})")
         for wp in work_paths:
-            if fnmatch.fnmatch(wp, pat) or wp.startswith(pat.rstrip("/") + "/"):
-                errs.append(f"{p}: work repository ({wp}) overlaps read_only_path ({pat})")
+            if fnmatch.fnmatch(wp, pat) or (not any(ch in pat for ch in "*?[") and _is_same_or_subpath(wp, pat)):
+                errs.append(f"{p}: work repository ({wp}) is inside read_only_path ({pat})")
 
     tc_in = raw.get("test_commands") or []
     test_commands: list[dict[str, Any]] = []
@@ -362,18 +429,18 @@ def normalize_and_validate_profile(
             shared_lock = {"path": lp, "heavy_ops": list(hops), "rules": list(srules)}
 
     res_in = raw.get("resources")
-    resources = {"mem_available_min_gib": None, "io_full_avg10_max_pct": None, "wait_retry_min": None, "wait_max_min": None}
+    resources_cfg = {"mem_available_min_gib": None, "io_full_avg10_max_pct": None, "wait_retry_min": None, "wait_max_min": None}
     if res_in is not None:
         if not isinstance(res_in, dict):
             errs.append(f"{p}: resources must be a mapping")
         else:
             for k, v in res_in.items():
-                if k not in resources:
+                if k not in resources_cfg:
                     errs.append(f"{p}: unknown resources key: {k}")
-                elif v is not None and (not _is_num(v) or v < 0):
-                    errs.append(f"{p}: resources.{k} must be a non-negative number or null")
+                elif v is not None and (not _is_num(v) or float(v) < 0):
+                    errs.append(f"{p}: resources.{k} must be a non-negative finite number or null")
                 else:
-                    resources[k] = v
+                    resources_cfg[k] = v
 
     prod_in = raw.get("prod")
     prod = {"ports": [], "paths": [], "forbid": []}
@@ -420,12 +487,12 @@ def normalize_and_validate_profile(
                 cli_list.append({"name": c["name"], "must": c["must"], "why": c.get("why")})
 
     ev_root = raw.get("evidence_root") or "/tmp/pk-evidence"
-    if not isinstance(ev_root, str) or not ev_root.startswith("/"):
-        errs.append(f"{p}: evidence_root must be an absolute path")
+    if not isinstance(ev_root, str) or not ev_root.startswith("/") or ".." in Path(ev_root).parts:
+        errs.append(f"{p}: evidence_root must be a normalized absolute path without '..'")
     else:
-        for wp in work_paths:
-            if ev_root == wp or ev_root.startswith(wp.rstrip("/") + "/"):
-                errs.append(f"{p}: evidence_root ({ev_root}) cannot reside inside work repository ({wp})")
+        for rp_loc in all_repo_locations:
+            if _is_same_or_subpath(ev_root, rp_loc):
+                errs.append(f"{p}: evidence_root ({ev_root}) cannot reside inside repository/worktree ({rp_loc})")
 
     rules_in = raw.get("rules") or []
     if not _is_str_list(rules_in):
@@ -463,7 +530,7 @@ def normalize_and_validate_profile(
         "assumes": list(assumes_in),
         "test_commands": test_commands,
         "shared_lock": shared_lock,
-        "resources": resources,
+        "resources": resources_cfg,
         "prod": prod,
         "test_servers": test_servers,
         "cli": cli_list,
@@ -473,6 +540,37 @@ def normalize_and_validate_profile(
         "budgets": raw.get("budgets") or {},
         "rules": list(rules_in),
     }, []
+
+
+def validate_pack_profiles_consistency(profiles: dict[str, dict[str, Any]]) -> None:
+    """Detect ambiguous equal-specificity write_scope collisions and cross-profile evidence_root leaks."""
+    errs: list[str] = []
+    all_repo_locs: list[tuple[str, str]] = []
+    scope_owners: dict[tuple[str, str], str] = {}
+    for pname, prof in sorted(profiles.items()):
+        for r in prof["repos"]:
+            all_repo_locs.append((pname, r["path"]))
+            if r.get("worktree"):
+                all_repo_locs.append((pname, r["worktree"]))
+        for rname, prefixes in (prof.get("write_scope") or {}).items():
+            for pref in prefixes:
+                canon_key = (rname, pref.rstrip("/"))
+                prev = scope_owners.get(canon_key)
+                if prev is not None and prev != pname:
+                    errs.append(
+                        f"Ambiguous duplicate write_scope '{pref}' on repository '{rname}' shared by profiles '{prev}' and '{pname}'"
+                    )
+                else:
+                    scope_owners[canon_key] = pname
+    for pname, prof in sorted(profiles.items()):
+        ev = prof["evidence_root"]
+        for owner_name, rloc in all_repo_locs:
+            if _is_same_or_subpath(ev, rloc):
+                errs.append(
+                    f"Profile '{pname}' evidence_root ({ev}) resides inside repository/worktree ({rloc}) declared by '{owner_name}'"
+                )
+    if errs:
+        raise SchemaError(errs)
 
 
 def load_profile(
@@ -501,12 +599,13 @@ def load_all_pack_profiles(pack: ProjectPack, *, allow_draft: bool = True) -> di
     for p in sorted(pack.profiles_dir.glob("*.yaml")):
         prof = load_profile(p.stem, pack.profiles_dir, allow_draft=allow_draft, strict_v1=pack.strict_v1_profiles)
         out[prof["name"]] = prof
+    validate_pack_profiles_consistency(out)
     return out
 
 
 def _matches_scope_prefix(rel_path: str, prefix: str) -> tuple[bool, int]:
-    norm_path = rel_path.strip().lstrip("./")
-    norm_pref = prefix.strip().lstrip("./")
+    norm_path = rel_path[2:] if rel_path.startswith("./") else rel_path
+    norm_pref = prefix[2:] if prefix.startswith("./") else prefix
     if norm_pref.endswith("/"):
         base = norm_pref.rstrip("/")
         if norm_path == base or norm_path.startswith(base + "/"):
@@ -524,17 +623,29 @@ def check_write_scope_access(
     all_profiles: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[bool, str]:
     """Determine whether `profile` is permitted to modify `rel_path` inside `repo_name` using longest-prefix precedence."""
-    norm_rel = rel_path.strip().lstrip("./")
-    for ro_pref in profile.get("read_only_rel") or ():
-        matched, _ = _matches_scope_prefix(norm_rel, ro_pref)
-        if matched:
-            return False, f"Path '{norm_rel}' matches read-only path '{ro_pref}' in profile '{profile['name']}'"
+    if not rel_path or rel_path.startswith("/") or ".." in rel_path.split("/"):
+        return False, f"Invalid repo-relative file path '{rel_path}'"
+    norm_rel = rel_path[2:] if rel_path.startswith("./") else rel_path
 
     repo_entry = next((r for r in profile["repos"] if r["name"] == repo_name), None)
     if repo_entry is None:
         return False, f"Repository '{repo_name}' is not declared in profile '{profile['name']}'"
     if repo_entry["role"] != "work":
         return False, f"Repository '{repo_name}' has role={repo_entry['role']} in profile '{profile['name']}' and cannot be modified"
+
+    for ro_pref in profile.get("read_only_rel") or ():
+        matched, _ = _matches_scope_prefix(norm_rel, ro_pref)
+        if matched:
+            return False, f"Path '{norm_rel}' matches read-only path '{ro_pref}' in profile '{profile['name']}'"
+
+    base_repo_dir = repo_entry.get("worktree") or repo_entry["path"]
+    abs_file_lex = os.path.normpath(os.path.join(base_repo_dir, norm_rel))
+    abs_file_real = os.path.realpath(abs_file_lex)
+    for ro_abs in profile.get("read_only_paths") or ():
+        if fnmatch.fnmatch(abs_file_lex, ro_abs) or fnmatch.fnmatch(abs_file_real, ro_abs):
+            return False, f"File '{abs_file_lex}' matches read_only_paths pattern '{ro_abs}'"
+        if not any(ch in ro_abs for ch in "*?[") and _is_same_or_subpath(abs_file_lex, ro_abs):
+            return False, f"File '{abs_file_lex}' is inside read_only_paths directory '{ro_abs}'"
 
     own_scopes = (profile.get("write_scope") or {}).get(repo_name)
     own_best_len = -1
@@ -558,10 +669,10 @@ def check_write_scope_access(
                 continue
             for opref in other_scopes:
                 ok, olen = _matches_scope_prefix(norm_rel, opref)
-                if ok and (own_best_len < 0 or olen > own_best_len):
+                if ok and (own_best_len < 0 or olen >= own_best_len):
                     return (
                         False,
-                        f"File '{repo_name}:{norm_rel}' is owned by sibling profile '{other_name}' via more specific write_scope '{opref}'",
+                        f"File '{repo_name}:{norm_rel}' is owned by sibling profile '{other_name}' via write_scope '{opref}'",
                     )
 
     return True, "ok"
@@ -606,7 +717,7 @@ def load_merged_lessons(pack: ProjectPack, custom_lessons_path: Path | None = No
         if pack.lessons_file is None:
             return []
         return parse_lessons_file(pack.lessons_file)
-    core = parse_lessons_file(CORE_LESSONS_PATH)
+    core = parse_lessons_file(resources.builtin_path("lessons/core.yaml"))
     if pack.lessons_file is None or not pack.lessons_file.is_file():
         return core
     overlay = parse_lessons_file(pack.lessons_file)
@@ -635,6 +746,7 @@ def apply_authorized_work_repos(
     overrides: list[str],
     pack: ProjectPack,
 ) -> dict[str, Any]:
+    """Promote explicitly authorized read_only repos to role=work without fabricating remote push commands."""
     if not overrides:
         return profile
     by_name = {r["name"]: r for r in profile["repos"]}
@@ -653,12 +765,9 @@ def apply_authorized_work_repos(
     new_repos: list[dict[str, Any]] = []
     for r in profile["repos"]:
         if r["name"] in allowed_set and r["role"] == "read_only":
-            branch = r.get("branch") or "main"
             new_repos.append({
                 **r,
                 "role": "work",
-                "branch": branch,
-                "push": r.get("push") or f"git push origin {branch}",
             })
         else:
             new_repos.append(dict(r))

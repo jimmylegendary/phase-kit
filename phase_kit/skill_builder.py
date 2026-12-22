@@ -3,8 +3,10 @@
 Design principles:
 1. Never double-load parent and child SKILL.md files at runtime.
 2. The parent template explicitly declares its id, version, required-slots, and optional-block-slots.
-3. Child slot YAML files pin parent_id + parent_version and fill only declared slots to emit one standard SKILL.md.
-4. Parity verification (--verify-against <reference SKILL.md>) enforces 100% SHA-256 byte equality.
+3. Child slot YAML files pin parent_id + parent_version and fill only declared slots in a single pass
+   (user slot values are never re-interpreted as template syntax).
+4. Generated YAML front matter is escaped safely and verified via yaml.safe_load.
+5. Parity verification (--verify-against <reference SKILL.md>) enforces 100% SHA-256 byte equality.
 """
 from __future__ import annotations
 
@@ -18,8 +20,7 @@ from typing import Any
 
 import yaml
 
-ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_PARENT_TEMPLATE = ROOT / "skill_templates" / "parent_SKILL.md.tmpl"
+from phase_kit import resources
 
 _PARENT_HEADER_RE = re.compile(
     r"\A<!--\s*skill-parent:\s*id=([a-z0-9-]+)\s+version=([0-9]+\.[0-9]+\.[0-9]+)\s*-->\n"
@@ -28,11 +29,19 @@ _PARENT_HEADER_RE = re.compile(
 )
 _INLINE_SLOT_RE = re.compile(r"\{\{slot:([a-z0-9_]+)\}\}")
 _BLOCK_SLOT_LINE_RE = re.compile(r"^\{\{block_slot:([a-z0-9_]+)\}\}\n(?:\n)?", re.MULTILINE)
-_ANY_LEFTOVER_RE = re.compile(r"\{\{(?:slot|block_slot):[a-z0-9_]+\}\}|<!--\s*(?:skill-parent|required-slots|optional-block-slots):")
+_COMBINED_SLOT_RE = re.compile(
+    r"(?P<block_full>^\{\{block_slot:(?P<block>[a-z0-9_]+)\}\}\n(?:\n)?)|\{\{slot:(?P<inline>[a-z0-9_]+)\}\}",
+    re.MULTILINE,
+)
+_TEMPLATE_LEFTOVER_RE = re.compile(
+    r"\{\{(?:slot|block_slot):[^}]*\}\}|<!--\s*(?:skill-parent|required-slots|optional-block-slots):"
+)
+_SKILL_NAME_RE = re.compile(r"^[a-z0-9-]+$")
+_FRONT_MATTER_RE = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 
 
 class SkillBuildError(ValueError):
-    """Raised when SKILL.md slot composition or byte-parity verification fails."""
+    """Raised when SKILL.md slot composition, front-matter validation, or byte-parity verification fails."""
 
 
 @dataclass(frozen=True)
@@ -45,8 +54,18 @@ class ParentTemplate:
     body: str
 
 
+def _escape_yaml_double_quoted(val: str) -> str:
+    return (
+        val.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", "\\r")
+        .replace("\n", "\\n")
+        .replace("\t", "\\t")
+    )
+
+
 def parse_parent_template(path: str | Path | None = None) -> ParentTemplate:
-    target = Path(path) if path is not None else DEFAULT_PARENT_TEMPLATE
+    target = Path(path) if path is not None else resources.builtin_path("skill_templates/parent_SKILL.md.tmpl")
     if not target.is_file():
         raise SkillBuildError(f"Parent template file not found: {target}")
     raw = target.read_text(encoding="utf-8")
@@ -80,6 +99,10 @@ def parse_parent_template(path: str | Path | None = None) -> ParentTemplate:
             f"Parent template block_slot mismatch (declared_but_unused={missing_b}, undeclared_in_body={undeclared_b})"
         )
 
+    stripped_check = _COMBINED_SLOT_RE.sub("", body)
+    if _TEMPLATE_LEFTOVER_RE.search(stripped_check):
+        raise SkillBuildError("Parent template contains malformed slot tokens or duplicate metadata headers")
+
     return ParentTemplate(
         path=target.resolve(),
         template_id=tid,
@@ -101,6 +124,20 @@ def load_child_slots(path: str | Path) -> dict[str, Any]:
     if not isinstance(data, dict) or data.get("schema_version") != 1 or isinstance(data.get("schema_version"), bool):
         raise SkillBuildError(f"Child slot file ({target}) must be a mapping with schema_version: 1")
     return data
+
+
+def _validate_front_matter(rendered: str, expected_name: str, expected_desc: str) -> None:
+    m = _FRONT_MATTER_RE.match(rendered)
+    if not m:
+        raise SkillBuildError("Compiled SKILL.md is missing valid YAML front matter delimiters (---)")
+    try:
+        fm = yaml.safe_load(m.group(1))
+    except yaml.YAMLError as exc:
+        raise SkillBuildError(f"Compiled SKILL.md front matter is invalid YAML: {exc}") from exc
+    if not isinstance(fm, dict):
+        raise SkillBuildError("Compiled SKILL.md front matter must parse as a YAML mapping")
+    if fm.get("name") != expected_name or fm.get("description") != expected_desc:
+        raise SkillBuildError("Compiled SKILL.md front matter values did not round-trip cleanly")
 
 
 def build_skill_markdown(
@@ -140,6 +177,9 @@ def build_skill_markdown(
         if not isinstance(v, str):
             raise SkillBuildError(f"Slot '{k}' value must be a string (got {type(v).__name__})")
 
+    if "skill_name" in slots and not _SKILL_NAME_RE.match(slots["skill_name"]):
+        raise SkillBuildError(f"Slot 'skill_name' must match [a-z0-9-]+ (got {slots['skill_name']!r})")
+
     unknown_blocks = sorted(set(block_slots) - set(parent.optional_block_slots))
     if unknown_blocks:
         raise SkillBuildError(f"Cannot populate undeclared block_slot(s): {unknown_blocks}")
@@ -147,22 +187,32 @@ def build_skill_markdown(
         if v is not None and not isinstance(v, str):
             raise SkillBuildError(f"block_slot '{k}' value must be a string or null")
 
-    def replace_block(match: re.Match[str]) -> str:
-        name = match.group(1)
-        val = block_slots.get(name)
-        if val is None or val == "":
-            return ""
-        has_trailing_blank = match.group(0).endswith("\n\n")
-        cleaned = val.rstrip("\n")
-        return cleaned + ("\n\n" if has_trailing_blank else "\n")
+    fm_end = 0
+    fm_match = _FRONT_MATTER_RE.match(parent.body)
+    if fm_match:
+        fm_end = fm_match.end()
 
-    rendered = _BLOCK_SLOT_LINE_RE.sub(replace_block, parent.body)
-    rendered = _INLINE_SLOT_RE.sub(lambda m: slots[m.group(1)], rendered)
+    def replace_one_pass(match: re.Match[str]) -> str:
+        block_name = match.group("block")
+        if block_name is not None:
+            val = block_slots.get(block_name)
+            if val is None or val == "":
+                return ""
+            has_trailing_blank = match.group("block_full").endswith("\n\n")
+            cleaned = val.rstrip("\n")
+            return cleaned + ("\n\n" if has_trailing_blank else "\n")
+        inline_name = match.group("inline")
+        assert inline_name is not None
+        raw_val = slots[inline_name]
+        if match.start() < fm_end and inline_name == "skill_description":
+            return _escape_yaml_double_quoted(raw_val)
+        return raw_val
 
-    if _ANY_LEFTOVER_RE.search(rendered):
-        raise SkillBuildError("Compiled output still contains unresolved slot tokens or parent metadata headers")
+    rendered = _COMBINED_SLOT_RE.sub(replace_one_pass, parent.body)
     if not rendered.endswith("\n"):
         rendered += "\n"
+    if "skill_name" in slots and "skill_description" in slots and fm_match:
+        _validate_front_matter(rendered, slots["skill_name"], slots["skill_description"])
     return rendered
 
 

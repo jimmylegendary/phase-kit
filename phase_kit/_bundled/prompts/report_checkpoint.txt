@@ -1,0 +1,30 @@
+## Checkpoint — {{checked_at}}
+
+Urgent: {{urgent_lines}}
+
+### Status by Request
+| Request | Current Status | Next |
+|---|---|---|
+{{request_rows}}
+
+### Plan Baseline Table
+Plan file: [{{plan_md_name}}]({{plan_md}})
+
+| ID | Task (Outcome First, Code Identifier in Parentheses) | Planned Finish | Tier-1 Warn | Tier-2 Stop | Status | Verdict |
+|---|---|---|---|---|---|---|
+{{plan_rows}}
+
+Bundle Deadline: {{bundle_limit_line}}
+
+### Anomalies (Interrupted, Limit, Stale, Reverify Blockers Only — Single Healthy Line Otherwise)
+| Kind | Target | Detail | Action |
+|---|---|---|---|
+{{anomaly_rows}}
+
+Healthy: {{normal_line}}
+
+### Directly Verified by Lead
+{{master_checked}}
+
+### Reported by Workers (Not Yet Verified by Lead)
+{{worker_reported}}

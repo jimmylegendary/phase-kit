@@ -20,7 +20,7 @@ TESTS_DIR="${PK_CHECK_TESTS:-tests}"
 OUT="$(mktemp)"
 trap 'rm -f "$OUT"' EXIT
 
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$ROOT" .venv/bin/python -m pytest -q -rA "$TESTS_DIR" >"$OUT" 2>&1
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$ROOT" .venv/bin/python -m pytest -p no:cacheprovider -q -rA "$TESTS_DIR" >"$OUT" 2>&1
 RC=$?
 cat "$OUT"
 

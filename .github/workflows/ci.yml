@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   validate:
-    name: Zero-Skip Pytest & 8-Scenario Fault Bench
+    name: Zero-Skip Pytest, Non-Editable Wheel & 8-Scenario Fault Bench
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -38,3 +38,17 @@ jobs:
 
       - name: Run 8-scenario multi-session fault-injection benchmark
         run: .venv/bin/python -m phase_kit.bench
+
+      - name: Verify non-editable package install outside repository checkout
+        run: |
+          python3.12 -m venv /tmp/pk-wheel-venv
+          /tmp/pk-wheel-venv/bin/pip install --upgrade pip
+          /tmp/pk-wheel-venv/bin/pip install .
+          cp -r examples/multi-repo-pack /tmp/acme-pack-smoke
+          cd /tmp
+          /tmp/pk-wheel-venv/bin/python -m phase_kit.limits task 2.0 2.5
+          /tmp/pk-wheel-venv/bin/python -m phase_kit.plan check /tmp/acme-pack-smoke/sample-plan.yaml
+          /tmp/pk-wheel-venv/bin/python -m phase_kit.compiler prereview /tmp/acme-pack-smoke/sample-round.yaml --pack /tmp/acme-pack-smoke >/dev/null
+          /tmp/pk-wheel-venv/bin/python -m phase_kit.compiler round-artifact /tmp/acme-pack-smoke/sample-round.yaml --pack /tmp/acme-pack-smoke --adapter workflow-js >/dev/null
+          /tmp/pk-wheel-venv/bin/python -m phase_kit.skill_builder /tmp/acme-pack-smoke/skill_slots.yaml --verify-against /tmp/acme-pack-smoke/SKILL.md
+          /tmp/pk-wheel-venv/bin/python -m phase_kit.bench >/dev/null

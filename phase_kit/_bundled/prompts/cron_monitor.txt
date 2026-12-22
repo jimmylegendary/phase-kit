@@ -1,0 +1,27 @@
+[Plan Monitor — Automated Check, Not User Input]
+Inspect tasks in plan file {{plan_yaml}} (human-readable table: {{plan_md}}) and active workflow runs. All judgments come from the status CLI — never calculate timestamps or budgets by hand.
+
+(0) Judgment: Run the status check first and apply (1) and (2) to each entry in tasks[] and anomalies[]:
+cd {{repo}} && .venv/bin/python -m phase_kit.status --plan {{plan_yaml}} --json
+- Exit codes: 0 ok | 1 warn (tier-1 warning) | 2 stop or anomaly (tier-2 stop, bundle deadline exceeded, run anomaly, or unresolved reverify blocker) | 3 input error.
+- JSON keys: now | runs[] | tasks[{id, judgement, ...}] | bundle{deadline, judgement} | anomalies[] | verdict.
+
+(1) Anomalies (interrupted | limit | stale | no_result | remaining reverify blockers)
+- If the run was started by this session, resume with resumeFromRunId; otherwise start a fresh run covering only remaining units.
+- If halted by a quota limit, resume only after the reset timestamp. Never bypass onto unapproved accounts, runtimes, or models.
+- Log every resumed or newly launched run in the plan change log.
+- If reverify blockers remain, do not start downstream stages; draft a repair plan first.
+
+(2) Time Limits
+- warn (task tier-1 warning: planned_hours * 1.5, min +30m): identify cause, re-plan (split, trim scope, or escalate), update the plan file, and notify the user briefly.
+- stop (task tier-2 stop: planned_hours * 2.0, min +1h): halt that task and report root cause, options, and recommendation in a plan-aligned table. Resume only after approval.
+- Bundle deadline exceeded (T0 + approved_total_h + 24h): halt all work and report root cause plus time-reduction options.
+- User approval wait is subtracted via approval_wait_h in the plan file (handled automatically by the CLI).
+
+(3) Healthy (exit code 0): Sync task status cells with reality and finish silently without posting noise. Pass --started <ISO timestamp> for started tasks and --finished <ISO timestamp> for completed tasks:
+cd {{repo}} && .venv/bin/python -m phase_kit.plan set-status {{plan_yaml}} <task_id> '<status>'
+cd {{repo}} && .venv/bin/python -m phase_kit.plan write {{plan_yaml}} {{plan_md}}
+
+(4) If no runs are active and the session is waiting on user input or approval, do nothing (skip status updates in (3) as well).
+
+(5) If the status tool fails (exit code 3 or exception), report that failure briefly; never fall back to manual arithmetic.

@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from phase_kit import compiler as compiler_mod
 from phase_kit import guards
 from phase_kit.compiler import CompiledRoundIR
 from phase_kit.executors.base import DispatchPlan, ExecutorAdapter
@@ -30,12 +31,7 @@ class StandingWorkerAdapter(ExecutorAdapter):
 
     def prepare_prereview(self, ir: CompiledRoundIR) -> DispatchPlan:
         cfg = self._cfg(ir)
-        prompt = (
-            f"[Goldfish Pre-Review — Standing Worker Path] Round {ir.spec['meta']['name']} (profile {ir.profile['name']})\n\n"
-            f"{ir.common}\n\n"
-            + "\n".join(f"- {u['id']}: {u['title']} ({len(u['accept'])} acceptance items)" for u in ir.spec["units"])
-            + "\n"
-        )
+        prompt = compiler_mod.render_full_prereview_text(ir, header_tag="Standing Worker Path")
         return DispatchPlan(
             adapter=self.name,
             kind="prereview",
@@ -62,17 +58,18 @@ class StandingWorkerAdapter(ExecutorAdapter):
             raise ValueError(f"Unit '{unit_id}' not found in round spec")
         unit = matches[0]
         rcpt = (
-            guards.validate_receipt_path_outside_repos(receipt_path, ir.profile)
+            guards.validate_receipt_path_outside_repos(receipt_path, ir.profile, all_profiles=ir.all_profiles)
             if receipt_path is not None
             else ir.default_receipt_path(unit_id)
         )
+        baseline_p = ir.default_baseline_path(unit_id)
         accept_lines = "\n".join(f"({i}) {a}" for i, a in enumerate(unit["accept"], 1))
         prompt = (
             f"[Standing Approved Worker Assignment — {ir.spec['meta']['name']} / {unit['id']}]\n"
             f"{ir.common}\n\n"
             f"{unit['prompt'].strip()}\n\n"
             f"Acceptance criteria:\n{accept_lines}\n\n"
-            f"Result JSON path (worker_verdict only, separated from root acceptance): {rcpt}\n"
+            f"Result JSON path (worker_verdict only, audited independently before root acceptance): {rcpt}\n"
         )
         return DispatchPlan(
             adapter=self.name,
@@ -82,6 +79,7 @@ class StandingWorkerAdapter(ExecutorAdapter):
             unit_id=unit_id,
             prompt=prompt,
             receipt_path=str(rcpt),
+            baseline_path=str(baseline_p),
             metadata={
                 "control_script": cfg.control_script,
                 "approved_workers": list(cfg.approved_workers),
@@ -89,6 +87,7 @@ class StandingWorkerAdapter(ExecutorAdapter):
                 "manifest_schema": f"{cfg.schema_prefix}-round/v1",
                 "acceptance_schema": f"{cfg.schema_prefix}-root-acceptance/v1",
                 "prompt_sha256": _sha256_text(prompt),
+                "audit_verify_cmd": f"python -m phase_kit.audit verify {ir.spec_path} --unit {unit_id} --baseline {baseline_p}",
             },
         )
 
@@ -124,6 +123,7 @@ class StandingWorkerAdapter(ExecutorAdapter):
                 "model": assigned["model"],
                 "prompt_file": str(pfile),
                 "prompt_sha256": plan.metadata["prompt_sha256"],
+                "baseline_path": str(output_dir / f"{u['id']}-baseline.json"),
                 "worker_result_path": plan.receipt_path,
                 "root_accepted": False,
             })

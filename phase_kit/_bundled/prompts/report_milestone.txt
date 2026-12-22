@@ -1,0 +1,50 @@
+## Milestone — {{milestone_title}} ({{finished_at}})
+
+Headline: {{headline}}
+
+### Plan Baseline Table
+Plan file: [{{plan_md_name}}]({{plan_md}})
+
+| ID | Task (Outcome First, Code Identifier in Parentheses) | Initial Est. | Current Est. | Actual |
+|---|---|---|---|---|
+{{plan_rows}}
+
+### Results by Unit
+| Unit | Verdict | Acceptance (Done/Total) | Commits | Verify Blockers | Repair | Reverify | Smoke |
+|---|---|---|---|---|---|---|---|
+{{unit_rows}}
+
+### Directly Verified by Lead
+| Check | Result |
+|---|---|
+| Diff Stat | {{master_diff_stat}} |
+| Verifier Risky Spots | {{master_risky_spots}} |
+| Key Claims (1-2) | {{master_key_claims}} |
+
+### Reported by Workers (Not Yet Verified by Lead)
+{{worker_reported}}
+
+### Decision Requests (Master Decisions)
+| # | Source | Decision Needed | Options | Recommendation | Master Decision |
+|---|---|---|---|---|---|
+{{decision_rows}}
+
+### Live Checks Forwarded to Next Stage
+{{next_real_checks}}
+
+### Stage Durations (From Agent Journal Timestamps)
+| Agent (Stage:Unit) | Model | State | Minutes | Tokens |
+|---|---|---|---|---|
+{{stage_time_rows}}
+
+### Time Limit Verdicts
+| Scope | Rule | Current | Verdict |
+|---|---|---|---|
+| Bundle Deadline | {{bundle_limit_rule}} | {{bundle_limit_now}} | {{bundle_limit_verdict}} |
+| Per-Task Limits (Tier-1 Warn / Tier-2 Stop) | {{task_limit_rule}} | {{task_limit_now}} | {{task_limit_verdict}} |
+
+### Next Steps
+{{next_steps}}
+
+### Evidence Files
+{{evidence_links}}

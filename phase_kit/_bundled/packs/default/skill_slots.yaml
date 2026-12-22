@@ -1,0 +1,71 @@
+# packs/default/skill_slots.yaml — Default slot values used to compile the universal phase-kit SKILL.md.
+schema_version: 1
+parent_id: phase-kit-parent
+parent_version: "1.0.0"
+
+slots:
+  skill_name: "phase-kit"
+  skill_description: "Use when planning, pre-reviewing, dispatching, verifying, and reporting multi-phase work across single or multiple repositories and sessions with policy packs, ownership boundaries (work/read_only/forbidden repos and write_scope paths), goldfish no-context review, and pluggable executor adapters (managed-worker, standing-worker, workflow-js, local-bench, harness-bundle). Triggers: plan phase, phase budget, check time limits, goldfish pre-review, dispatch round, report against plan table, approve phase."
+  skill_heading: "phase-kit — Universal Multi-Session, Multi-Repository Phase & Round Orchestration"
+  intro_summary: "Combines the default phase policy pack ([default-phase-policy.yaml](./policies/default-phase-policy.yaml)) with declarative project packs (`pack.yaml`, `profiles/*.yaml`, `lessons/*.yaml`), compiles rounds into an executor-neutral IR, and dispatches, audits, and reports work through pluggable `ExecutorAdapter` backends."
+  when_to_use_dispatch: "Dispatch runs executor-neutrally through the `ExecutorAdapter` interface (`managed-worker`, `standing-worker`, `workflow-js`, `local-bench`, `harness-bundle`)."
+  env_setup: "`PK=<path-to-phase-kit-repo>`, `PY=$PK/.venv/bin/python` (run modules via `-m` from `$PK`)."
+  session_topology_block: |-
+    ## Project Packs (`pack.yaml`) & Multi-Session Ownership Boundaries
+
+    | Layer | Files | Responsibility |
+    |---|---|---|
+    | **Policy Pack** | [default-phase-policy.yaml](./policies/default-phase-policy.yaml) | Defines time budgets (`+24h`, `1.5x` warn, `2x` stop), 4-bucket goldfish pre-review, halt on reverify blockers, and 5 evolution triggers |
+    | **Project Pack** | `<pack>/pack.yaml` · `profiles/*.yaml` · `lessons/*.yaml` | Declares per-role sessions (`session`), repository roles (`work` / `read_only` / `forbidden`), shared-repo path ownership (`write_scope` with longest-prefix precedence), public hygiene guards (`visibility: public`), and optional worker routing policies |
+    | **Executor Adapter** | [base.py](./phase_kit/executors/base.py) | Consumes `CompiledRoundIR` + `ReceiptContract`, captures pre-run git baselines (`begin_unit`), emits adapter payloads, and gates acceptance via `verify_and_accept_unit` |
+
+    - In multi-session topologies, the control-plane (Supervisor/Lead) session routes each unit into the workspace of the role profile that owns the target repository or `write_scope` prefix (`L38`, `L45`).
+    - Worker model selection and pool quota rules default to `null` (unrestricted) in the generic core and are opted into only when declared in `pack.yaml`.
+  plan_example_ref: "`schema_version: 1`"
+  plan_cli: "$PY -m phase_kit.plan"
+  spec_example_ref: "containing `meta`, `profile`, `units`, and `gates`"
+  prereview_dispatch_block: |-
+    - Compile the pre-review prompt via your chosen executor adapter and dispatch it to a read-only review worker:
+      ```bash
+      cd "$PK"
+      "$PY" -m phase_kit.compiler prereview /abs/round.yaml --pack /abs/pack -o /tmp/<round>/prereview-prompt.txt
+      ```
+      Fold `[A]` and `[B]` findings back into the round spec and decision table before dispatching workers.
+  worker_dispatch_heading: "Snapshot, Dispatch via Executor Adapter & Empirically Audit (`phase_kit.audit`)."
+  worker_dispatch_block: |-
+    - Capture the pre-execution git baseline, generate the unit prompt (`managed-worker` by default, or `local-bench` for in-process sandbox verification), and verify acceptance upon completion:
+      ```bash
+      cd "$PK"
+      "$PY" -m phase_kit.audit snapshot /abs/round.yaml --pack /abs/pack --unit <ID> \
+        --receipt-path /tmp/<round>/<ID>-receipt.json -o /tmp/<round>/<ID>-baseline.json
+      "$PY" -m phase_kit.compiler unit-prompt /abs/round.yaml --pack /abs/pack --unit <ID> \
+        --adapter managed-worker --receipt-path /tmp/<round>/<ID>-receipt.json -o /tmp/<round>/<ID>-prompt.txt
+      # After worker finishes, gate acceptance before unlocking downstream units:
+      "$PY" -m phase_kit.audit verify /abs/round.yaml --pack /abs/pack --unit <ID> \
+        --baseline /tmp/<round>/<ID>-baseline.json -o /tmp/<round>/<ID>-decision.json
+      ```
+    - Unlock downstream units or end-of-round gates strictly when `phase_kit.audit verify` exits `0` (`accepted: true`) and the lead session inspects key diffs (`L28`).
+  limits_cli: "$PY -m phase_kit.limits"
+  report_templates_links: "[report_checkpoint.txt](./prompts/report_checkpoint.txt), [report_milestone.txt](./prompts/report_milestone.txt), [report_phase_end.txt](./prompts/report_phase_end.txt)"
+  render_cli: "$PY -m phase_kit.render"
+  master_extra_checks: ", plus ownership and clean-worktree integrity (`write_scope` and `repo_dirty`)"
+  update_target_refs: "the project pack's `lessons/*.yaml` or `profiles/*.yaml` (or [core.yaml](./lessons/core.yaml) for universal rules)"
+  trigger_2_examples: ""
+  trigger_4_examples: "Such as release preflight or environment checks — "
+  trigger_5_examples: "Service ports, canonical repositories/branches, session workspace IDs, owned `write_scope` prefixes, "
+  dedupe_target_files: "`lessons/*.yaml` and `profiles/*.yaml`"
+  check_script_cmd: "$PK/scripts/check.sh"
+  git_sync_rule: "Confirm remote branch sync status within approved scope after independent lead audit."
+  test_var_prefix: "$PK"
+
+block_slots:
+  worker_routing_block: null
+  domain_guardrails_block: null
+  skill_views_block: null
+  runtime_extensions_block: |-
+    ## Executor Adapter Backends (`managed-worker` · `standing-worker` · `workflow-js` · `local-bench` · `harness-bundle`)
+
+    - `managed-worker`: Emits prompts and dispatch metadata for asynchronous completion-notified (`notifyOnFinish: true`) managed subagent workers, paired with `phase_kit.audit snapshot/verify`.
+    - `standing-worker`: Emits SHA-256 hashed manifests and root-acceptance separation contracts for persistent named workers configured under `pack.yaml` (`standing_worker`).
+    - `workflow-js`: Generates JavaScript workflow scripts from [round-engine.js](./phase_kit/executors/round-engine.js) (`prepare_round` for full rounds, `prepare_unit` for single-unit scripts) and verifies wrapped `node --check` syntax plus lexical deterministic clock rules.
+    - `local-bench` / `harness-bundle`: Runs local multi-repo fault-injection benchmarks in-process, exports complete `phase-kit-round-bundle/v1` packages for external CLI harnesses, and verifies replay equivalence across independent audited runs.

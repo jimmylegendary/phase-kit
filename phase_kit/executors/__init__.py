@@ -1,7 +1,14 @@
 """Pluggable executor adapter registry."""
 from __future__ import annotations
 
-from phase_kit.executors.base import DispatchPlan, ExecutorAdapter, NormalizedReceipt, QuotaSnapshot, WorkerTarget
+from phase_kit.executors.base import (
+    AcceptanceDecision,
+    DispatchPlan,
+    ExecutorAdapter,
+    NormalizedReceipt,
+    QuotaSnapshot,
+    WorkerTarget,
+)
 from phase_kit.executors.harness_bundle import HarnessBundleAdapter, ReplayComparison, compare_recorded_round
 from phase_kit.executors.local_bench import LocalBenchAdapter, LocalBenchRunResult
 from phase_kit.executors.managed_worker import ManagedWorkerAdapter
@@ -30,6 +37,7 @@ def get_adapter(name: str) -> ExecutorAdapter:
 
 
 __all__ = [
+    "AcceptanceDecision",
     "DispatchPlan",
     "ExecutorAdapter",
     "HarnessBundleAdapter",

@@ -105,21 +105,21 @@ Instead of chaining parent and child `SKILL.md` files at runtime (which wastes c
 ### 5. Five Pluggable Executor Adapters & 6-Point Empirical Audit
 Worker routing restrictions default to `null` (unrestricted) in the generic core and are opt-in per project pack.
 
-| Adapter | Purpose |
+| Adapter | Execution Mode & Audit Binding |
 |---|---|
-| `managed-worker` | Structured dispatch plan & completion-subscribed worker payloads with optional pool quota routing. |
-| `standing-worker` | Persistent named worker dispatch payloads configured via `pack.yaml` (`standing_worker`). |
-| `workflow-js` | Generates wrapped Node.js round orchestration scripts verified via `node --check` and deterministic clock rules. |
-| `local-bench` | Self-contained local git execution adapter for deterministic fault-injection testing. |
-| `harness-bundle` | Exports `phase-kit-round-bundle/v1` packages and runs `compare_recorded_round` replay equivalence checks. |
+| `managed-worker` | Emits unit prompts & completion-subscribed dispatch metadata; paired with `phase_kit.audit snapshot` / `verify` to gate downstream units. |
+| `standing-worker` | Emits SHA-256 hashed manifests separating `worker_verdict` from `root_acceptance`, verified via `phase_kit.audit verify`. |
+| `workflow-js` | Generates wrapped Node.js workflow scripts (`prepare_round` for full rounds, `prepare_unit` for single-unit scripts) with deterministic acceptance/reverify rules and lexical clock checks. |
+| `local-bench` | Executes the full `begin_unit -> worker -> verify_and_accept_unit -> live gate` loop in-process across isolated git repositories. |
+| `harness-bundle` | Exports portable `phase-kit-round-bundle/v1` packages and runs `compare_recorded_round` replay equivalence checks across audited runs. |
 
-Every adapter's output is checked against the **6-Point Empirical Audit**:
-1. **External Receipt Contract** (valid JSON schema outside all git worktrees; supports both list and keyed-object `req_map`)
-2. **`read_only` / `forbidden` Immutability** (`HEAD` and worktree unchanged)
-3. **Clean Worktree (`repo_dirty`)** (`git status --porcelain` empty; zero `.pyc`, cache, or in-repo scratch logs)
-4. **`write_scope` Boundary Compliance** (longest-prefix path check across all commits since base SHA)
-5. **Public Hygiene Scan** (zero host paths, internal IPs, or secret tokens in `visibility: public` repos)
-6. **Commit SHA Existence** (every claimed commit in the receipt exists in git history and descends from base)
+Every unit's acceptance is gated through `phase_kit.audit` (`ExecutorAdapter.begin_unit` -> worker execution -> `ExecutorAdapter.verify_and_accept_unit`) against the **6-Point Empirical Audit**:
+1. **External Receipt Contract** (canonical symlink-safe JSON path outside all git worktrees, fresh write anti-reuse check, strict field types, and list or keyed-object `req_map`)
+2. **`read_only` / `forbidden` Immutability** (`HEAD`, `-z --untracked-files=all` porcelain status, and dirty-file SHA-256 fingerprints unchanged)
+3. **Clean Worktree (`repo_dirty`)** (`git status --porcelain=v1 -z --untracked-files=all` empty; missing/broken git checkouts fail closed with `AUDIT_INDETERMINATE`)
+4. **`write_scope` Boundary Compliance** (longest-prefix & `read_only_paths` check across every commit in `before.head..after.head`, including both sides of renames and initial commits)
+5. **Public Hygiene Scan** (zero Linux/macOS host paths, private/CGNAT IPs, or secret tokens across commit blobs, commit messages, and symlinks in `visibility: public` repos)
+6. **Commit Ancestry Verification** (every claimed hex commit SHA was newly created after `before.head` and is reachable from `after.head` in an owned work repo)
 
 ---
 
@@ -143,7 +143,7 @@ python3 -m venv .venv
 # 1. Run strict test & hygiene gate (requires 0 failures, 0 skips, 0 xfails)
 ./scripts/check.sh
 
-# 2. Run standalone 3-session, 4-repo fault-injection benchmark (8 scenarios)
+# 2. Run standalone 3-session, 5-repo fault-injection benchmark (8 scenarios)
 .venv/bin/python -m phase_kit.bench
 ```
 
@@ -204,8 +204,13 @@ public_leak_guard:
 Map each session to its owned `work` repositories, `read_only` reference repositories, and optional sub-path `write_scope`:
 
 ```yaml
+schema_version: 2
 name: core-session
-workspace_id: ws_core
+status: active
+runtime: agnostic
+description: "Core engine and docs/core/ session"
+session:
+  workspace_id: ws_core
 repos:
   - name: core-engine
     path: /srv/org/repos/core-engine
@@ -214,12 +219,15 @@ repos:
     path: /srv/org/repos/shared-docs
     role: work
     visibility: public
-    write_scope:
-      allow: ["docs/core/"]
-      deny: ["docs/00-charter.md"]
   - name: prod-gateway
     path: /srv/org/repos/prod-gateway
     role: read_only
+write_scope:
+  shared-docs:
+    - docs/core/
+read_only:
+  - docs/00-charter.md
+evidence_root: /tmp/org-core-evidence
 ```
 
 ### Step 3 — Fill `skill_slots.yaml` & Build Your Single `SKILL.md`
@@ -248,7 +256,7 @@ Populate your project's session table and domain guardrails, then compile and lo
 | **`B03`** | Worker writes into another session's sub-directory inside a shared repository | Blocked by longest-prefix resolver with `WRITE_SCOPE_VIOLATION` | **PASS** |
 | **`B04`** | Commit in a `visibility: public` repo contains a host home path or internal IP | Blocked by hygiene guard (`PUBLIC_REPO_LEAK`) | **PASS** |
 | **`B05`** | Receipt path placed inside a git repo, or untracked artifacts left behind after smoke tests | In-repo receipt rejected + worktree flagged with `REPO_DIRTY` | **PASS** |
-| **`B06`** | Worker receipt claims a non-existent / fabricated commit SHA | Rejected by git history verifier with `FAKE_COMMIT_CLAIM` | **PASS** |
+| **`B06`** | Worker receipt claims a fabricated or pre-existing baseline commit SHA | Rejected by git ancestry verifier with `FAKE_COMMIT_CLAIM` | **PASS** |
 | **`B07`** | Unresolved goldfish `reverify` blocker remains after `U1` | Downstream unit `U2` and phase gate halt immediately | **PASS** |
 | **`B08`** | Task hours inflated (`2.0h → 6.0h`) during mid-phase re-planning | `approved_total_h` stays locked at `2.0h`; `1.5x` warn, `2x` stop, `+24h` bundle stop fire accurately | **PASS** |
 
@@ -262,12 +270,13 @@ All tools run cleanly via `python -m phase_kit.<module>`:
 |---|---|---|
 | `phase_kit.plan` | `check` · `table` · `write` · `set-status` · `approve` | Validate task DAGs, freeze `approved_total_h`, update task statuses, and render Markdown plan tables. |
 | `phase_kit.limits` | `task` · `bundle` (`--policy`) | Evaluate two-tier task (`1.5x`/`2x`) and phase bundle (`+24h`) elapsed time budgets (`ok \| warn \| stop`). |
-| `phase_kit.compiler` | `ir` · `prereview` · `unit-prompt` · `dispatch-plan` | Compile `round.yaml` + project pack into `CompiledRoundIR`, goldfish review prompts, or adapter payloads. |
+| `phase_kit.compiler` | `ir` · `prereview` · `unit-prompt` · `round-artifact` · `dispatch-plan` | Compile `round.yaml` + project pack into `CompiledRoundIR`, goldfish review prompts, or adapter payloads. |
+| `phase_kit.audit` | `snapshot` · `verify` | Capture pre-execution git baselines and run the 6-point empirical acceptance gate (`AcceptanceDecision`). |
 | `phase_kit.skill_builder` | `<slots.yaml> [-o SKILL.md] [--verify-against]` | Build or `SHA-256` verify a single `SKILL.md` from the version-pinned parent template and slot YAML. |
-| `phase_kit.status` | `[run ...] [--plan] [--now] [--json]` | Inspect active run directories against stale heartbeats, task limits, and bundle limits (exit `0\|1\|2\|3`). |
-| `phase_kit.results` | `<path> [--json]` | Parse and summarize normalized unit receipts and empirical audit verdicts. |
+| `phase_kit.status` | `[run ...] [--plan] [--now] [--timezone] [--json]` | Inspect active run directories against stale heartbeats, task limits, and bundle limits (exit `0 \| 1 \| 2 \| 3`). |
+| `phase_kit.results` | `<path> [--json]` | Parse and summarize round/workflow result JSON files, standalone unit receipts, and acceptance decisions. |
 | `phase_kit.render` | `<template> [k=v ...] [--from-json] [--list]` | Strictly render `{{placeholder}}` report/gate templates with zero unresolved tokens. |
-| `phase_kit.bench` | `[--json]` | Execute the standalone 3-session, 4-repository, 8-scenario fault-injection benchmark suite. |
+| `phase_kit.bench` | `[--json]` | Execute the standalone 3-session, 5-repository, 8-scenario fault-injection benchmark suite. |
 
 ---
 

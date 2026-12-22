@@ -15,14 +15,12 @@ from typing import Any
 
 from phase_kit import guards
 from phase_kit import policy as policy_mod
+from phase_kit import resources
 from phase_kit import schema
 
-ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_PROMPTS_DIR = ROOT / "prompts"
-
 PLACEHOLDER_RE = re.compile(r"\{\{([a-z][a-z0-9_]*)\}\}")
-MODELS = ("haiku", "sonnet", "opus")
-EFFORTS = ("medium", "high", "xhigh", "max")
+MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
+EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
 STAGES = ("impl", "impl-cont", "verify", "repair", "reverify", "smoke")
 
 KNOWN_SPEC_KEYS = {
@@ -34,7 +32,7 @@ KNOWN_UNIT_KEYS = {
     "stop_on_blocked", "stop_on_smoke_fail",
 }
 KNOWN_GATE_KEYS = {"name", "model", "effort", "prompt", "with_checklist", "stop_on_fail"}
-KNOWN_OPTION_KEYS = {"reverify_skip_small", "facts_max_chars"}
+KNOWN_OPTION_KEYS = {"reverify_skip_small", "facts_max_chars", "allow_gateless"}
 
 
 class CompileError(ValueError):
@@ -74,7 +72,20 @@ class CompiledRoundIR:
     def default_receipt_path(self, unit_id: str) -> Path:
         ev_root = (self.profile.get("evidence_root") or "/tmp/pk-evidence").rstrip("/")
         rname = self.spec["meta"]["name"]
-        return guards.validate_receipt_path_outside_repos(f"{ev_root}/{rname}/{unit_id}-receipt.json", self.profile)
+        return guards.validate_receipt_path_outside_repos(
+            f"{ev_root}/{rname}/{unit_id}-receipt.json",
+            self.profile,
+            all_profiles=self.all_profiles,
+        )
+
+    def default_baseline_path(self, unit_id: str) -> Path:
+        ev_root = (self.profile.get("evidence_root") or "/tmp/pk-evidence").rstrip("/")
+        rname = self.spec["meta"]["name"]
+        return guards.validate_receipt_path_outside_repos(
+            f"{ev_root}/{rname}/{unit_id}-baseline.json",
+            self.profile,
+            all_profiles=self.all_profiles,
+        )
 
     def to_summary_dict(self) -> dict[str, Any]:
         return {
@@ -83,6 +94,7 @@ class CompiledRoundIR:
             "description": self.spec["meta"]["description"],
             "pack": self.pack.name,
             "policy": f"{self.policy.name}@{self.policy.version}",
+            "prereview_required": self.policy.goldfish.prereview_required,
             "profile": self.profile["name"],
             "runtime": self.profile["runtime"],
             "target_workspace_id": self.target_workspace_id,
@@ -111,6 +123,10 @@ def _fmt_num(x: Any) -> str | None:
     if isinstance(x, float) and x.is_integer():
         return str(int(x))
     return str(x)
+
+
+def default_prompts_dir() -> Path:
+    return resources.builtin_path("prompts")
 
 
 def read_prompt(prompts_dir: Path, name: str) -> str:
@@ -153,6 +169,10 @@ def find_placeholders(obj: Any, where: str, skip_keys: tuple[str, ...] = ()) -> 
     return hits
 
 
+def _valid_model_id(val: Any) -> bool:
+    return isinstance(val, str) and bool(MODEL_ID_RE.match(val))
+
+
 def parse_round_spec(raw: Any, pol: policy_mod.PhasePolicy) -> tuple[dict[str, Any], list[str], list[str]]:
     errs: list[str] = []
     warns: list[str] = []
@@ -183,8 +203,8 @@ def parse_round_spec(raw: Any, pol: policy_mod.PhasePolicy) -> tuple[dict[str, A
         profile = None
 
     default_model = raw.get("default_model")
-    if default_model is not None and default_model not in MODELS:
-        errs.append(f"Unsupported default_model '{default_model}' — must be one of {', '.join(MODELS)}")
+    if default_model is not None and not _valid_model_id(default_model):
+        errs.append(f"Invalid default_model '{default_model}' — expected provider-neutral model identifier [A-Za-z0-9._:/-]+")
     default_effort = raw.get("default_effort")
     if default_effort is not None and default_effort not in EFFORTS:
         errs.append(f"Unsupported default_effort '{default_effort}' — must be one of {', '.join(EFFORTS)}")
@@ -272,7 +292,7 @@ def parse_round_spec(raw: Any, pol: policy_mod.PhasePolicy) -> tuple[dict[str, A
             models: dict[str, str] = {}
             if isinstance(models_in, dict):
                 for st, m in models_in.items():
-                    if st not in STAGES or m not in MODELS:
+                    if st not in STAGES or not _valid_model_id(m):
                         errs.append(f"Unit {uid_label}: invalid models.{st}={m!r}")
                     else:
                         models[st] = m
@@ -325,6 +345,9 @@ def parse_round_spec(raw: Any, pol: policy_mod.PhasePolicy) -> tuple[dict[str, A
             if not isinstance(g, dict):
                 errs.append(f"gates[{i}] must be a mapping")
                 continue
+            for gk in g:
+                if gk not in KNOWN_GATE_KEYS:
+                    warns.append(f"Gate {g.get('name', i)}: ignoring unknown key '{gk}'")
             gname = g.get("name")
             if not isinstance(gname, str) or not gname or ":" in gname or "\n" in gname:
                 errs.append(f"gates[{i}]: invalid gate name {gname!r}")
@@ -336,8 +359,8 @@ def parse_round_spec(raw: Any, pol: policy_mod.PhasePolicy) -> tuple[dict[str, A
             if not isinstance(gprompt, str) or not gprompt.strip():
                 errs.append(f"Gate {gname}: missing required 'prompt'")
             gmodel = g.get("model")
-            if gmodel is not None and gmodel not in MODELS:
-                errs.append(f"Gate {gname}: unsupported model {gmodel!r}")
+            if gmodel is not None and not _valid_model_id(gmodel):
+                errs.append(f"Gate {gname}: invalid model identifier {gmodel!r}")
             geffort = g.get("effort")
             if geffort is not None and geffort not in EFFORTS:
                 errs.append(f"Gate {gname}: unsupported effort {geffort!r}")
@@ -353,16 +376,26 @@ def parse_round_spec(raw: Any, pol: policy_mod.PhasePolicy) -> tuple[dict[str, A
     opts_in = raw.get("options") or {}
     options = {
         "reverify_skip_small": pol.goldfish.reverify_skip_small_default,
+        "reverify_small_max_diff_lines": pol.goldfish.reverify_small_max_diff_lines,
+        "reverify_small_max_diff_files": pol.goldfish.reverify_small_max_diff_files,
+        "stop_on_reverify_blocking": pol.goldfish.stop_on_reverify_blocking,
         "facts_max_chars": 9000,
+        "allow_gateless": False,
     }
     if isinstance(opts_in, dict):
         for k, v in opts_in.items():
-            if k == "reverify_skip_small" and isinstance(v, bool):
+            if k in ("reverify_skip_small", "allow_gateless") and isinstance(v, bool):
                 options[k] = v
             elif k == "facts_max_chars" and isinstance(v, int) and not isinstance(v, bool) and v > 0:
                 options[k] = v
             elif k not in KNOWN_OPTION_KEYS:
                 warns.append(f"Ignoring unknown option '{k}'")
+
+    if pol.require_regression_gate and not gates and not options["allow_gateless"]:
+        errs.append(
+            f"Policy '{pol.name}' requires at least one end-of-round regression gate in 'gates' "
+            "(or set options.allow_gateless: true when compiling an exploratory round)"
+        )
 
     for f in facts:
         if len(f["text"].strip()) > 800:
@@ -374,7 +407,7 @@ def parse_round_spec(raw: Any, pol: policy_mod.PhasePolicy) -> tuple[dict[str, A
     spec = {
         "meta": meta,
         "profile": profile,
-        "default_model": default_model or "haiku",
+        "default_model": default_model or "default",
         "default_effort": default_effort or "max",
         "decisions_ref": decisions_ref,
         "extra_rules": extra_rules,
@@ -568,6 +601,94 @@ def render_gate_common_block(
     return text
 
 
+def render_full_prereview_text(ir: CompiledRoundIR, *, header_tag: str) -> str:
+    """Build a complete, self-contained goldfish pre-review prompt containing all unit acceptance criteria, prompts, smoke commands, and gates."""
+    spec = ir.spec
+    profile = ir.profile
+    gf = ir.policy.goldfish
+    cats_bar = "|".join(gf.prereview_category_ids)
+    works = [f"{guards.effective_repo_path(r)} ({r['name']})" for r in profile["repos"] if r["role"] == "work"]
+    work_str = ", ".join(works) if works else "(no work repositories)"
+
+    lines: list[str] = [
+        f'You are the "Goldfish Pre-Reviewer" ({header_tag}). You have zero implementation conversation context. Your mission is to read the full round instructions about to be dispatched to downstream workers and catch anything that will block execution, cause misinterpretation, or waste significant time.',
+        "Modify zero files (read, grep, and lightweight inspection commands only — no test runs, container launches, builds, or file writes). Return plain text only so the lead session can archive it as `goldfish-review.txt`. Finish within 15 minutes.",
+        "",
+        f"[Target Round] {spec['meta']['name']} — {spec['meta']['description']}",
+        f"- Profile: {profile['name']} (runtime: {profile['runtime']}, status: {profile['status']})",
+        f"- Policy: {ir.policy.name}@{ir.policy.version} (prereview_required={gf.prereview_required}, max_findings={gf.prereview_max_findings})",
+        f"- Source spec: {ir.spec_path}",
+        f"- Decisions reference: {spec.get('decisions_ref') or '(no decisions_ref in spec — note in Premise Check whether an external decision table exists)'}",
+        f"- Base commit: {spec.get('base_commit') or '(no base_commit specified)'}",
+        f"- Work repositories: {work_str}",
+        "",
+        "[Master Lessons — Planning & Pre-Review Criteria (audience: master)]",
+    ]
+    if ir.master_lessons:
+        for les in ir.master_lessons:
+            lines.append(f"- ({les['id']}) {les['rule']}")
+    else:
+        lines.append("- (no master-specific lessons)")
+
+    lines.extend([
+        "",
+        "[Profile Common Rules & Agent Lessons (COMMON — injected into every unit worker, includes audience: agent)]",
+        ir.common,
+        "",
+        "[Gate Common Rules & Gate-Only Lessons (audience: gate)]",
+        ir.gate_common,
+    ])
+    if not ir.gate_lessons:
+        lines.append("(no gate-only lessons beyond shared agent+gate rules in COMMON above)")
+
+    if spec["prior"]:
+        lines.extend(["", "[Prior Stage Summary (prior)]"])
+        for p in spec["prior"]:
+            lines.append(f"- {p['id']} ({p['verdict']}): {p['summary']}")
+
+    if spec["facts"]:
+        lines.extend(["", "[Initial Operational Facts (facts)]"])
+        for f in spec["facts"]:
+            lines.append(f"- {f['id']}: {f['text']}")
+
+    lines.extend(["", f"[Unit Specifications ({len(spec['units'])})]"])
+    for u in spec["units"]:
+        rcpt = ir.default_receipt_path(u["id"])
+        lines.append(f"### Unit {u['id']} — {u['title']} (default receipt: {rcpt})")
+        lines.append("Acceptance criteria:")
+        for idx, item in enumerate(u["accept"], 1):
+            lines.append(f"  ({idx}) {item}")
+        lines.append("Work instructions:")
+        lines.append(u["prompt"].strip())
+        if u["smoke"]:
+            lines.append("Unit smoke command:")
+            lines.append(u["smoke"].strip())
+        lines.append("")
+
+    lines.append(f"[End-of-Round Gates ({len(spec['gates'])})]")
+    if spec["gates"]:
+        for g in spec["gates"]:
+            lines.append(
+                f"- {g['name']} (checklist {'attached' if g['with_checklist'] else 'omitted'}, "
+                f"on failure {'stop' if g['stop_on_fail'] else 'continue'}): {g['prompt'].strip()}"
+            )
+    else:
+        lines.append("- (no gates)")
+
+    lines.extend([
+        "",
+        "[What to Find — Priority Order]",
+        "A. Blocker: Facts that will fail or violate boundaries as written (missing paths/files/functions/flags/markers, ownership conflicts, lock deadlocks, port/resource floor collisions). Cite `file:line`.",
+        "B. Ambiguity / Missing Fact: Phrasing workers could interpret differently, or unclear pass/fail boundaries.",
+        "C. Risk / Time Waste: Duplicate heavy test executions, host load pressure, or worktree pollution (repo_dirty) risks.",
+        "D. Minor / Missing Check: Additional checks for the end-of-round gate or direct lead audit.",
+        "",
+        "[Return Format — Plain Text]",
+        f'`#<n> [{cats_bar}] <location (unit ID + acceptance # or gate name)> — <one-line issue> / Evidence (<file:line>) / Proposal (<1-2 drop-in replacement sentences>)`. At most {gf.prereview_max_findings} findings ordered by severity, followed by 5-8 lines of "Premise Check" (`premise -> valid/invalid + evidence`).',
+    ])
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def compile_round(
     spec_path: str | Path,
     *,
@@ -631,7 +752,7 @@ def compile_round(
                 f"Compiling profile '{profile['name']}' in pack '{pack.name}' requires canonical lesson(s): {', '.join(missing)}"
             )
 
-    pr_dir = Path(prompts_dir) if prompts_dir else DEFAULT_PROMPTS_DIR
+    pr_dir = Path(prompts_dir) if prompts_dir else default_prompts_dir()
     common = render_common_block(profile, agent_l, spec)
     gate_common = render_gate_common_block(profile, gate_l, spec, pr_dir)
 
@@ -671,7 +792,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="python -m phase_kit.compiler",
         description="Compile a round spec and project pack into executor-neutral IR or adapter dispatch artifacts.",
     )
-    ap.add_argument("subcmd", choices=("ir", "prereview", "unit-prompt", "dispatch-plan"))
+    ap.add_argument("subcmd", choices=("ir", "prereview", "unit-prompt", "round-artifact", "dispatch-plan"))
     ap.add_argument("spec", help="Path to round spec YAML")
     ap.add_argument("--pack", default=None, help="Project pack directory or pack.yaml path (default: packs/default)")
     ap.add_argument("--profiles-dir", dest="profiles_dir", default=None)
@@ -709,6 +830,9 @@ def main(argv: list[str] | None = None) -> int:
                 if not args.unit:
                     raise CompileError("unit-prompt requires --unit <unit_id>")
                 plan = adapter.prepare_unit(ir, args.unit, receipt_path=args.receipt_path)
+                content = plan.prompt
+            elif args.subcmd == "round-artifact":
+                plan = adapter.prepare_round(ir)
                 content = plan.prompt
             else:
                 if args.unit:

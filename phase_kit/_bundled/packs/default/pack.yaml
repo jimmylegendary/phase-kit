@@ -1,0 +1,16 @@
+# packs/default/pack.yaml — Universal default project pack.
+# Worker model routing and quota restrictions (routing_policy) default to null and are opt-in per derived project pack.
+schema_version: 1
+name: default
+description: "Universal default project pack for single-repo, multi-repo, and multi-session orchestration (no model bans or cloud lock-in)"
+profiles_dir: profiles
+lessons_file: null
+lessons_mode: overlay
+required_lessons: []
+disallowed_work_overrides: []
+routing_policy: null
+standing_worker: null
+public_leak_guard:
+  forbid_host_home: true
+  forbid_private_ips: true
+  extra_forbidden_substrings: []

@@ -1,0 +1,143 @@
+# lessons/core.yaml — Project-agnostic universal operational lessons schema v1.
+# Contains only multi-session, multi-repository orchestration rules independent of any product, port, model vendor, or cloud account.
+schema_version: 1
+lessons:
+  - id: L2-phase-regression
+    rule: 'Run the full regression suite once at the end of every phase/round — inside individual units, run only tests for changed modules and that unit.'
+    audience: [gate, master]
+    applies_to: [all]
+    why: 'Skipping the end-of-round regression suite allows regressions against earlier phase scenarios to surface too late.'
+    source: 'core-phase-policy v1.0'
+
+  - id: L4-reverify-stop
+    rule: 'If any blocking item remains after re-verification, do not start the next stage — stop immediately and report the remaining blockers.'
+    audience: [master]
+    applies_to: [all]
+    why: 'Proceeding while merely logging unresolved reverify blockers compounds defects into downstream units.'
+    source: 'core-phase-policy v1.0'
+
+  - id: L5-real-run-counts
+    rule: 'Include actual execution counts and per-run durations of heavy integration and regression suites in planned task hours.'
+    audience: [master]
+    applies_to: [all]
+    why: 'Estimating coding time alone while ignoring test runtime underestimates actual elapsed hours by half or more.'
+    source: 'core-phase-policy v1.0'
+
+  - id: L6-goldfish-prereview
+    rule: 'Run a zero-context ("goldfish") pre-review before dispatching every round — let a reviewer with no implementation history catch blockers and ambiguities first.'
+    audience: [master]
+    applies_to: [all]
+    why: 'Missing paths, invalid flags, ownership collisions, and lock deadlocks are caught cheaply by a 15-minute pre-review.'
+    source: 'core-phase-policy v1.0'
+
+  - id: L8-no-date-in-workflow
+    rule: 'Never call Date (new Date or Date.now) inside workflow scripts — measure stage durations afterward from agent journal timestamps.'
+    audience: [master]
+    applies_to: [all]
+    why: 'Resumable workflow runtimes reject non-deterministic wall-clock calls during replay.'
+    source: 'core-phase-policy v1.0'
+
+  - id: L9-no-pkill-f
+    rule: 'Terminate processes strictly by the exact PID (or process group) you spawned — never run pkill -f or killall.'
+    audience: [agent, gate]
+    applies_to: [all]
+    why: 'Pattern-based process kills can terminate user servers or sibling agent sessions sharing the host.'
+    source: 'core-phase-policy v1.0'
+
+  - id: L12-no-repo-files
+    rule: 'Never write scratch notes, logs, temporary files, or receipts inside work or read_only repositories — store all evidence and receipts under evidence_root outside every repo.'
+    audience: [agent, gate]
+    applies_to: [all]
+    why: 'Untracked files trigger repo_dirty violations and break gate and clean-worktree audits.'
+    source: 'core-phase-policy v1.0'
+
+  - id: L14-fix-before-gate
+    rule: 'Complete all known repairs before running the end-of-round gate so the gate runs once against final code.'
+    audience: [master]
+    applies_to: [all]
+    why: 'Scheduling known fixes after the gate forces repeated executions of expensive full regression suites.'
+    source: 'core-phase-policy v1.0'
+
+  - id: L15-check-premise-in-code
+    rule: 'Verify every system behavior assumption directly in source code before encoding it into acceptance or verification criteria — false premises block valid implementations.'
+    audience: [master]
+    applies_to: [all]
+    why: 'Acceptance criteria that contradict actual code force compliant workers to halt with verdict=blocked.'
+    source: 'core-phase-policy v1.0'
+
+  - id: L16-flaky-needs-rule
+    rule: 'Pre-define strict criteria for labeling a test failure flaky (pass on same-HEAD rerun, diff outside changed paths, failure artifacts preserved), and halt high-risk/release units on any failure.'
+    audience: [master, agent]
+    applies_to: [all]
+    why: 'Allowing workers to dismiss failures as flaky ad-hoc erodes verification integrity.'
+    source: 'core-phase-policy v1.0'
+
+  - id: L21-first-contact-on-real
+    rule: 'Do not close a phase that introduces a new external dependency or live interface on mock/stub passes alone — verify against a real integration run.'
+    audience: [master]
+    applies_to: [all]
+    why: 'Contract, permission, and timing defects routinely surface on first contact with real interfaces despite passing mocks.'
+    source: 'core-phase-policy v1.0'
+
+  - id: L24-assign-by-file-ownership
+    rule: 'Before splitting work into units, verify that every file touched by a unit falls inside that unit profile work repositories and allowed write_scope prefixes.'
+    audience: [master]
+    applies_to: [all]
+    why: 'Units that require editing out-of-scope paths get blocked mid-run by ownership guards and cause rework.'
+    source: 'core-phase-policy v1.0'
+
+  - id: L27-no-resume-over-blocked-unit
+    rule: 'Do not resume a run containing a blocked unit under the same run ID — resolve the blocker via a decision first, then launch a fresh run for remaining units passing prior guide_delta entries as facts.'
+    audience: [master]
+    applies_to: [all]
+    why: 'Resuming the same run ID replays cached blocked results and halts at the exact same point.'
+    source: 'core-phase-policy v1.0'
+
+  - id: L28-master-direct-evidence-check
+    rule: 'Even after automated verification and gates pass, the lead/master session must directly inspect real artifacts, commit diffs, receipts, and key outputs before accepting completion.'
+    audience: [master]
+    applies_to: [all]
+    why: 'Visual, semantic, or uncaptured quality defects are caught only by direct empirical inspection beyond worker claims.'
+    source: 'core-phase-policy v1.0'
+
+  - id: L29-stamp-times-from-clock
+    rule: 'Never guess started, finished, or current timestamps in plan files — read the system clock output first, then record the observed timestamp in the next command.'
+    audience: [master]
+    applies_to: [all]
+    why: 'Combining clock lookup and file edits in a single step invites fabricated timestamps.'
+    source: 'core-phase-policy v1.0'
+
+  - id: L30-carry-decisions-into-plan
+    rule: 'When drafting the next phase plan, cross-check every open decision and approved scope item from the previous report line-by-line against the new task list, explicitly documenting any deferred items with reasons.'
+    audience: [master]
+    applies_to: [all]
+    why: 'Prevents agreed follow-up scope from silently dropping between phases.'
+    source: 'core-phase-policy v1.0'
+
+  - id: L31-delegated-judgment-preregister
+    rule: 'When the user delegates a decision, pre-register the evaluation procedure and pass/fail thresholds in writing before running experiments, and never alter criteria after seeing results.'
+    audience: [master]
+    applies_to: [all]
+    why: 'Prevents post-hoc threshold tuning and preserves reproducible delegated decisions.'
+    source: 'core-phase-policy v1.0'
+
+  - id: L35-skill-budget-zero-truncation
+    rule: 'When starting sessions and sub-workers, confirm that core orchestration skills are not truncated out of the system prompt by global skill-list bloat.'
+    audience: [master]
+    applies_to: [all]
+    why: 'Context budget truncation silently drops critical execution guardrails from the prompt.'
+    source: 'core-phase-policy v1.0'
+
+  - id: L38-multi-session-ownership-boundary
+    rule: 'In multi-session, multi-repository projects, each role worker modifies only role=work repositories (and declared write_scope prefixes) owned by its profile, never editing another role read_only repo or sub-scope on its behalf.'
+    audience: [master, agent, gate]
+    applies_to: [all]
+    why: 'Cross-role edits cause parallel merge collisions and collapse ownership accountability.'
+    source: 'core-phase-policy v1.0'
+
+  - id: L45-supervisor-control-plane-separation
+    rule: 'The control-plane (Supervisor/Lead) session plans, runs goldfish pre-review, dispatches workers into the role workspaces that own target repositories/paths, avoids direct product repo edits, and independently audits outputs before acceptance.'
+    audience: [master, agent, gate]
+    applies_to: [all]
+    why: 'Separating dispatch coordination and independent audit authority from product code authorship preserves verification integrity.'
+    source: 'core-phase-policy v1.0'

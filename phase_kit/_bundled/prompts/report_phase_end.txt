@@ -1,0 +1,57 @@
+## {{phase_id}} Phase-End Report — {{phase_title}} ({{finished_at}})
+
+Headline: {{headline}}
+
+### What Users Can Now Do (Demo Scenario)
+{{demo_steps}}
+
+### Breadth & Depth Progression (Capability x Phase Resolution)
+| Capability | {{prev_phase_id}} | {{phase_id}} | Proposed {{next_phase_id}} |
+|---|---|---|---|
+{{resolution_rows}}
+
+### Enforced Guarantees & Upper Bounds
+Guarantees not yet enforced by code or gates are explicitly excluded from this phase's claims.
+
+| Guarantee | Enforced | Upper Bound (Not Claimed Yet) |
+|---|---|---|
+{{guarantee_rows}}
+
+### Exit Gate Results (Real PASS Only)
+Runs masked by skipped or xfailed tests do not count as passing.
+
+| Gate | Actual Result | Evidence |
+|---|---|---|
+| Live Interface & Real Dependency E2E | {{gate_e2e_result}} | {{gate_e2e_evidence}} |
+| Prior Phase Scenario Regression | {{gate_regression_result}} | {{gate_regression_evidence}} |
+| Automated Test Suite | {{gate_tests_result}} | {{gate_tests_evidence}} |
+
+Skipped / XFailed count: {{gate_skip_count}}
+
+### Planned vs. Actual Time
+Plan file: [{{plan_md_name}}]({{plan_md}})
+
+| ID | Task (Outcome First, Code Identifier in Parentheses) | Initial Est. | Current Est. | Actual |
+|---|---|---|---|---|
+{{time_rows}}
+
+| Scope | Rule | Current | Verdict |
+|---|---|---|---|
+| Bundle Deadline | {{bundle_limit_rule}} | {{bundle_limit_now}} | {{bundle_limit_verdict}} |
+| Per-Task Limits (Tier-1 Warn / Tier-2 Stop) | {{task_limit_rule}} | {{task_limit_now}} | {{task_limit_verdict}} |
+
+### Decision Requests
+| # | Decision Needed | Options | Recommendation |
+|---|---|---|---|
+{{decision_rows}}
+
+### Deferred Items
+{{deferred_items}}
+
+### Next Phase Proposal & Approval Request
+{{next_phase_proposal}}
+
+Approval requested: {{approval_request}}
+
+### Evidence Files
+{{evidence_links}}

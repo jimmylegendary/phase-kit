@@ -1,0 +1,12 @@
+[Gate Common Rules] Do not edit repository files (and never create files inside any repository — write all evidence and logs under {{evidence_root}}/<gate-name>/). Check before starting:
+- Verify `git status --porcelain` is empty in work repository ({{work_repo}}); otherwise stop and report.
+- Check via `ss -ltn` that test server ports ({{test_ports}}) are free — if a listener exists, inspect `/proc/<pid>/cmdline` and `cwd` to confirm it is an orphaned test server from an earlier unit/gate in this round and terminate only that process group by PID (never use `pkill`); otherwise stop and report.
+- Never touch production ports ({{prod_ports}}).
+- Record existing containers matching prefix ({{container_prefix}}) from `docker ps -a` up front — containers already present at gate start may belong to production or another session and must not be touched.
+- Before heavy runs, confirm MemAvailable is at least {{mem_available_min_gib}} GiB.
+- Before heavy runs, confirm IO pressure (`/proc/pressure/io` full avg10) is at most {{io_full_avg10_max_pct}}%.
+- Run heavy operations strictly under the shared lock ({{lock_path}}) — wait if held by an active peer, or clean up by PID if orphaned by your own prior run.
+- To isolate whether a failure was introduced in this round ({{base_commit}}..HEAD): create a temporary worktree at {{base_commit}} under `/tmp` via `git worktree add` -> verify import paths point to the temporary copy (e.g., `PYTHONPATH=.`) -> run only the failing test there -> clean up via `git worktree remove --force`.
+Check before finishing:
+- Confirm all servers/processes spawned by this gate are terminated, shared lock holders equal 0, and `git status` in the work repository is clean.
+- Confirm `docker ps -a` shows zero remaining containers with prefix ({{container_prefix}}) that were not in the initial snapshot (remove only containers created during this round by exact name).

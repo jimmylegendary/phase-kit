@@ -9,7 +9,9 @@ import sys
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
+from phase_kit import guards
 from phase_kit import limits
 from phase_kit import plan as plan_mod
 from phase_kit import policy as policy_mod
@@ -42,8 +44,8 @@ class Marker:
     reset: str | None = None
     limit_kind: str | None = None
 
-    def to_json(self) -> dict:
-        out = {"kind": self.kind, "at": tu.fmt_iso_kst(self.at), "text": self.text}
+    def to_json(self, tz: tu.timezone | ZoneInfo | None = None) -> dict:
+        out = {"kind": self.kind, "at": tu.fmt_iso(self.at, tz=tz), "text": self.text}
         if self.kind == "limit":
             out["reset"] = self.reset
             out["limit_kind"] = self.limit_kind
@@ -77,17 +79,19 @@ class Agent:
     markers: list[Marker]
     failed: bool = False
     superseded: bool = False
+    missing_timestamps: bool = False
     key: str | None = None
 
-    def to_json(self) -> dict:
+    def to_json(self, tz: tu.timezone | ZoneInfo | None = None) -> dict:
         return {
             "agent_id": self.agent_id, "label": self.label, "stage": self.stage, "unit": self.unit,
             "model": self.model,
-            "start": tu.fmt_iso_kst(self.start) if self.start else None,
-            "end": tu.fmt_iso_kst(self.end) if self.end else None,
+            "start": tu.fmt_iso(self.start, tz=tz) if self.start else None,
+            "end": tu.fmt_iso(self.end, tz=tz) if self.end else None,
             "minutes": self.minutes, "state": self.state, "result": self.result,
-            "markers": [m.to_json() for m in self.markers],
+            "markers": [m.to_json(tz=tz) for m in self.markers],
             "failed": self.failed, "superseded": self.superseded,
+            "missing_timestamps": self.missing_timestamps,
         }
 
 
@@ -101,12 +105,12 @@ class Run:
     alive: bool
     finished: bool
 
-    def to_json(self) -> dict:
+    def to_json(self, tz: tu.timezone | ZoneInfo | None = None) -> dict:
         return {
             "run_id": self.run_id, "run_dir": str(self.run_dir),
-            "last_record_at": tu.fmt_iso_kst(self.last_record_at) if self.last_record_at else None,
+            "last_record_at": tu.fmt_iso(self.last_record_at, tz=tz) if self.last_record_at else None,
             "idle_min": self.idle_min, "alive": self.alive, "finished": self.finished,
-            "agents": [a.to_json() for a in self.agents],
+            "agents": [a.to_json(tz=tz) for a in self.agents],
         }
 
 
@@ -126,14 +130,14 @@ class TaskStatus:
     closed: bool
     wait_h: float
 
-    def to_json(self) -> dict:
+    def to_json(self, tz: tu.timezone | ZoneInfo | None = None) -> dict:
         return {
             "id": self.id, "hours": self.hours,
-            "start": tu.fmt_iso_kst(self.start) if self.start else None,
+            "start": tu.fmt_iso(self.start, tz=tz) if self.start else None,
             "elapsed_h": round(self.elapsed_h, 3) if self.elapsed_h is not None else None,
             "warn_at_h": self.warn_at_h, "stop_at_h": self.stop_at_h,
             "judgement": self.judgement, "labels": self.labels,
-            "title": self.title, "end": tu.fmt_iso_kst(self.end) if self.end else None,
+            "title": self.title, "end": tu.fmt_iso(self.end, tz=tz) if self.end else None,
             "state": self.phase, "closed": self.closed, "wait_h": self.wait_h,
         }
 
@@ -149,20 +153,20 @@ class Report:
     verdict: str
     reasons: list[str]
 
-    def to_json(self) -> dict:
+    def to_json(self, tz: tu.timezone | ZoneInfo | None = None) -> dict:
         bundle = None
         if self.bundle is not None:
             b = self.bundle
             bundle = {
-                "t0": tu.fmt_iso_kst(b.t0), "total_h": b.total_h,
-                "deadline": tu.fmt_iso_kst(b.deadline), "judgement": b.judgement,
-                "expected_done": tu.fmt_iso_kst(b.expected_done), "elapsed_h": round(b.elapsed_h, 3),
+                "t0": tu.fmt_iso(b.t0, tz=tz), "total_h": b.total_h,
+                "deadline": tu.fmt_iso(b.deadline, tz=tz), "judgement": b.judgement,
+                "expected_done": tu.fmt_iso(b.expected_done, tz=tz), "elapsed_h": round(b.elapsed_h, 3),
                 "approved": self.bundle_approved, "wait_h": b.approval_wait_h,
             }
         return {
-            "now": tu.fmt_iso_kst(self.now),
-            "runs": [r.to_json() for r in self.runs],
-            "tasks": [t.to_json() for t in self.tasks],
+            "now": tu.fmt_iso(self.now, tz=tz),
+            "runs": [r.to_json(tz=tz) for r in self.runs],
+            "tasks": [t.to_json(tz=tz) for t in self.tasks],
             "bundle": bundle,
             "anomalies": self.anomalies,
             "verdict": self.verdict,
@@ -323,10 +327,10 @@ def summarize_result(result) -> dict | None:
                 "runs": count(result.get("runs"))}
     if "req_map" in result or "commits" in result or "verdict" in result:
         out: dict = {"kind": "impl", "verdict": result.get("verdict")}
-        req_map = result.get("req_map")
-        if isinstance(req_map, list):
-            out["req_done"] = sum(1 for r in req_map if isinstance(r, dict) and r.get("status") == "done")
-            out["req_total"] = len(req_map)
+        norm_rm, _ = guards.normalize_req_map(result.get("req_map"))
+        if norm_rm is not None:
+            out["req_done"] = sum(1 for r in norm_rm if r.get("status") == "done")
+            out["req_total"] = len(norm_rm)
         if "commits" in result:
             out["commits"] = count(result.get("commits"))
         return out
@@ -369,8 +373,12 @@ def _classify(scan: AgentScan, journal_result: dict | None, failed: bool, now: d
 def build_run(run_dir: Path, now: datetime, stale_min: float) -> Run:
     journal = read_journal(run_dir / "journal.jsonl")
     results = journal.results
+    journal_ids = {s["agentId"] for s in journal.started} | set(results) | set(journal.failed)
     entries: list[tuple[str, dict]] = [(s["agentId"], s) for s in journal.started]
     known = {aid for aid, _ in entries}
+    for aid in sorted((set(results) | set(journal.failed)) - known):
+        entries.append((aid, {}))
+        known.add(aid)
     for meta_file in sorted(run_dir.glob("agent-*.meta.json")):
         aid = meta_file.name[len("agent-"):-len(".meta.json")]
         if aid not in known:
@@ -379,7 +387,8 @@ def build_run(run_dir: Path, now: datetime, stale_min: float) -> Run:
     agents: list[Agent] = []
     for aid, entry in entries:
         scan = scan_agent_file(run_dir / f"agent-{aid}.jsonl", now)
-        if scan.file_found and scan.first is None:
+        # Never drop journaled agents even when their log file is empty or lacks timestamps.
+        if aid not in journal_ids and scan.file_found and scan.first is None:
             continue
         meta = _read_meta(run_dir / f"agent-{aid}.meta.json")
         label = entry.get("label") or meta.get("description") or aid
@@ -390,6 +399,7 @@ def build_run(run_dir: Path, now: datetime, stale_min: float) -> Run:
         result = summarize_result(journal_result.get("result")) if (has_result and journal_result) else None
         end = scan.last
         minutes = round((end - scan.first).total_seconds() / 60.0, 1) if (scan.first and end) else None
+        missing_ts = (aid in journal_ids) and (scan.first is None or scan.last is None) and (state == "done")
         agents.append(Agent(
             agent_id=aid, label=label, stage=stage, unit=unit,
             model=meta.get("model") if isinstance(meta.get("model"), str) else None,
@@ -397,6 +407,7 @@ def build_run(run_dir: Path, now: datetime, stale_min: float) -> Run:
             start=scan.first, end=end, minutes=minutes, state=state, result=result,
             has_result=has_result, markers=scan.markers,
             failed=failed and state == "no_result",
+            missing_timestamps=missing_ts,
             key=entry.get("key") if isinstance(entry.get("key"), str) else None,
         ))
     for i, agent in enumerate(agents):
@@ -446,8 +457,8 @@ def find_run(spec: str, base_dir: Path | None = None) -> Path:
     return matches[0]
 
 
-def _hhmm(dt: datetime | None) -> str:
-    return tu.fmt_human(dt)
+def _hhmm(dt: datetime | None, tz: tu.timezone | ZoneInfo | None = None) -> str:
+    return tu.fmt_human(dt, tz=tz)
 
 
 def evaluate_tasks(plan: plan_mod.Plan, runs: list[Run], now: datetime, pol: policy_mod.PhasePolicy | None = None) -> list[TaskStatus]:
@@ -477,23 +488,28 @@ def evaluate_tasks(plan: plan_mod.Plan, runs: list[Run], now: datetime, pol: pol
             end = task.finished
             closed = True
         elif agents and all(a.state == "done" for a in agents):
-            last_end = max(a.end for a in agents if a.end is not None)
-            runs_done = all(run_of[id(a)].finished for a in agents)
-            others = [other for run in runs for other in run.agents
-                      if id(other) in owner and owner[id(other)] != task.id]
-            later = any(other.start is not None and (other.start - last_end).total_seconds() >= -LATER_AGENT_SLACK_S
-                        for other in others)
-            parallel_running = any(other.state == "running" for other in others)
-            if runs_done or later or parallel_running:
-                end = last_end
+            end_candidates = [a.end for a in agents if a.end is not None]
+            if end_candidates:
+                last_end = max(end_candidates)
+                runs_done = all(run_of[id(a)].finished for a in agents)
+                others = [other for run in runs for other in run.agents
+                          if id(other) in owner and owner[id(other)] != task.id]
+                later = any(other.start is not None and (other.start - last_end).total_seconds() >= -LATER_AGENT_SLACK_S
+                            for other in others)
+                parallel_running = any(other.state == "running" for other in others)
+                if runs_done or later or parallel_running:
+                    end = last_end
         elapsed: float | None = None
         judgement: str | None = None
         phase = "before"
         if start is not None:
             phase = "finished" if end is not None else "running"
-            raw_elapsed = tu.hours_between(start, end if end is not None else now)
-            elapsed = raw_elapsed - task.approval_wait_h
-            judgement = limits.judge_task(task.hours, raw_elapsed, task.approval_wait_h, pol)
+            raw_elapsed = max(0.0, tu.hours_between(start, end if end is not None else now))
+            wait_eff = min(task.approval_wait_h, raw_elapsed)
+            elapsed = raw_elapsed - wait_eff
+            judgement = limits.judge_task(task.hours, raw_elapsed, wait_eff, pol)
+        elif agents and all(a.state == "done" for a in agents):
+            phase = "finished_no_timestamps"
         out.append(TaskStatus(
             id=task.id, title=task.title, hours=task.hours, start=start, end=end, elapsed_h=elapsed,
             warn_at_h=s.warn_at_h, stop_at_h=s.stop_at_h, judgement=judgement,
@@ -501,8 +517,16 @@ def evaluate_tasks(plan: plan_mod.Plan, runs: list[Run], now: datetime, pol: pol
     return out
 
 
-def collect_anomalies(runs: list[Run], now: datetime, stale_min: float) -> list[str]:
+def collect_anomalies(
+    runs: list[Run],
+    now: datetime,
+    stale_min: float,
+    *,
+    pol: policy_mod.PhasePolicy | None = None,
+    tz: tu.timezone | ZoneInfo | None = None,
+) -> list[str]:
     multi = len(runs) > 1
+    stop_on_rv = True if pol is None else pol.goldfish.stop_on_reverify_blocking
     out: list[str] = []
     for run in runs:
         prefix = f"[run {run.run_id}] " if multi else ""
@@ -516,23 +540,33 @@ def collect_anomalies(runs: list[Run], now: datetime, stale_min: float) -> list[
         for a in current:
             marker = next((m for m in a.markers if m.kind == a.state), None)
             if a.state == "interrupted" and marker:
-                out.append(f"{prefix}interrupted: {a.label} — \"{marker.text}\" ({_hhmm(marker.at)})")
+                out.append(f"{prefix}interrupted: {a.label} — \"{marker.text}\" ({_hhmm(marker.at, tz)})")
             elif a.state == "limit" and marker:
                 reset = f" — reset: {marker.reset}" if marker.reset else ""
-                out.append(f"{prefix}limit reached: {a.label} — \"{marker.text}\" ({_hhmm(marker.at)}){reset}")
+                out.append(f"{prefix}limit reached: {a.label} — \"{marker.text}\" ({_hhmm(marker.at, tz)}){reset}")
             elif a.state == "stale":
                 idle = (now - a.end).total_seconds() / 60.0 if a.end else 0.0
-                out.append(f"{prefix}stale heartbeat: {a.label} — silent for {idle:.0f}m since {_hhmm(a.end)} without result (threshold {stale_min:g}m)")
+                out.append(f"{prefix}stale heartbeat: {a.label} — silent for {idle:.0f}m since {_hhmm(a.end, tz)} without result (threshold {stale_min:g}m)")
             elif a.state == "no_result" and a.failed:
                 out.append(f"{prefix}no_result: {a.label} — marked failed in journal with no structured output")
             elif a.state == "no_result":
                 out.append(f"{prefix}no_result: {a.label} — result record present in journal but structured payload is null")
-            if a is last_reverify.get(a.unit) and a.result and a.result.get("blocking", 0):
+            if a.missing_timestamps:
+                out.append(f"{prefix}missing_timestamps: {a.label} — completed in journal without timestamped agent log")
+            if stop_on_rv and a is last_reverify.get(a.unit) and a.result and a.result.get("blocking", 0):
                 out.append(f"{prefix}reverify blocking remaining ({a.result['blocking']}) on unit {a.unit} — downstream stages must halt")
     return out
 
 
-def evaluate(runs: list[Run], plan: plan_mod.Plan | None, now: datetime, stale_min: float, pol: policy_mod.PhasePolicy | None = None) -> Report:
+def evaluate(
+    runs: list[Run],
+    plan: plan_mod.Plan | None,
+    now: datetime,
+    stale_min: float,
+    pol: policy_mod.PhasePolicy | None = None,
+    *,
+    tz: tu.timezone | ZoneInfo | None = None,
+) -> Report:
     tasks: list[TaskStatus] = []
     bundle = None
     approved = False
@@ -540,7 +574,7 @@ def evaluate(runs: list[Run], plan: plan_mod.Plan | None, now: datetime, stale_m
         tasks = evaluate_tasks(plan, runs, now, pol)
         bundle = plan_mod.bundle_limit(plan, now, pol)
         approved = plan.approved_total_h is not None
-    anomalies = collect_anomalies(runs, now, stale_min)
+    anomalies = collect_anomalies(runs, now, stale_min, pol=pol, tz=tz)
     level = limits.OK
     reasons: list[str] = []
     if anomalies:
@@ -568,16 +602,18 @@ def _build_parser():
     parser.add_argument("--plan", default=None, help="Path to plan YAML")
     parser.add_argument("--policy", default=None, help="Path to phase policy YAML")
     parser.add_argument("--now", default=None, help="Reference timestamp (ISO 8601)")
+    parser.add_argument("--timezone", default=None, help="Display timezone (default: UTC or PK_TIMEZONE)")
     parser.add_argument("--stale-min", type=float, default=STALE_MIN_DEFAULT, help="Stale heartbeat threshold in minutes (default: 30)")
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     return parser
 
 
-def run_status(args) -> tuple[Report, float]:
+def run_status(args) -> tuple[Report, float, tu.timezone | ZoneInfo | None]:
     pol = policy_mod.load_policy(args.policy)
+    tz = tu.parse_timezone(args.timezone) if getattr(args, "timezone", None) else None
     now = tu.parse_iso(args.now, "--now") if args.now else tu.now_utc()
-    if args.stale_min < 0:
-        raise InputError("--stale-min must be >= 0")
+    if not tu.is_finite_num(args.stale_min) or args.stale_min < 0:
+        raise InputError("--stale-min must be a non-negative finite number")
     plan = None
     base_dir = None
     if args.plan:
@@ -597,7 +633,7 @@ def run_status(args) -> tuple[Report, float]:
         if run_dir not in dirs:
             dirs.append(run_dir)
     runs = [build_run(d, now, args.stale_min) for d in dirs]
-    return evaluate(runs, plan, now, args.stale_min, pol), args.stale_min
+    return evaluate(runs, plan, now, args.stale_min, pol, tz=tz), args.stale_min, tz
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -606,7 +642,7 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else EXIT_INPUT
     try:
-        report, _stale = run_status(args)
+        report, _stale, tz = run_status(args)
     except (InputError, tu.TimeError, policy_mod.PolicyError) as exc:
         print(f"input error: {exc}", file=sys.stderr)
         return EXIT_INPUT
@@ -614,7 +650,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"internal status error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_INPUT
     if args.json:
-        print(json.dumps(report.to_json(), ensure_ascii=False, indent=2))
+        print(json.dumps(report.to_json(tz=tz), ensure_ascii=False, indent=2))
     else:
         print(f"Verdict: {report.verdict} (" + (", ".join(report.reasons) if report.reasons else "healthy") + ")")
     return _EXIT[report.verdict]

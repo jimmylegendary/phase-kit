@@ -25,12 +25,16 @@ slots:
       ```bash
       "$PY" -m phase_kit.compiler prereview "$PACK/sample-round.yaml" --pack "$PACK" -o /tmp/acme-r1/prereview.txt
       ```
-  worker_dispatch_heading: "Managed Worker Execution (`managed-worker`, `notifyOnFinish: true`)."
+  worker_dispatch_heading: "Snapshot, Managed Worker Dispatch & Empirical Audit (`managed-worker`)."
   worker_dispatch_block: |-
-    - Generate unit prompt and dispatch:
+    - Capture pre-run baseline, generate unit prompt, and verify acceptance after completion:
       ```bash
+      "$PY" -m phase_kit.audit snapshot "$PACK/sample-round.yaml" --pack "$PACK" --unit U1 \
+        --receipt-path /tmp/acme-r1/U1-receipt.json -o /tmp/acme-r1/U1-baseline.json
       "$PY" -m phase_kit.compiler unit-prompt "$PACK/sample-round.yaml" --pack "$PACK" --unit U1 \
         --receipt-path /tmp/acme-r1/U1-receipt.json -o /tmp/acme-r1/U1-prompt.txt
+      "$PY" -m phase_kit.audit verify "$PACK/sample-round.yaml" --pack "$PACK" --unit U1 \
+        --baseline /tmp/acme-r1/U1-baseline.json -o /tmp/acme-r1/U1-decision.json
       ```
   limits_cli: "$PY -m phase_kit.limits"
   report_templates_links: "`prompts/report_checkpoint.txt`, `prompts/report_milestone.txt`, `prompts/report_phase_end.txt`"

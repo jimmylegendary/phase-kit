@@ -37,11 +37,15 @@ Example derived multi-repository project skill compiled at build time into a sin
   ```bash
   "$PY" -m phase_kit.compiler prereview "$PACK/sample-round.yaml" --pack "$PACK" -o /tmp/acme-r1/prereview.txt
   ```
-5. **Managed Worker Execution (`managed-worker`, `notifyOnFinish: true`).**
-- Generate unit prompt and dispatch:
+5. **Snapshot, Managed Worker Dispatch & Empirical Audit (`managed-worker`).**
+- Capture pre-run baseline, generate unit prompt, and verify acceptance after completion:
   ```bash
+  "$PY" -m phase_kit.audit snapshot "$PACK/sample-round.yaml" --pack "$PACK" --unit U1 \
+    --receipt-path /tmp/acme-r1/U1-receipt.json -o /tmp/acme-r1/U1-baseline.json
   "$PY" -m phase_kit.compiler unit-prompt "$PACK/sample-round.yaml" --pack "$PACK" --unit U1 \
     --receipt-path /tmp/acme-r1/U1-receipt.json -o /tmp/acme-r1/U1-prompt.txt
+  "$PY" -m phase_kit.audit verify "$PACK/sample-round.yaml" --pack "$PACK" --unit U1 \
+    --baseline /tmp/acme-r1/U1-baseline.json -o /tmp/acme-r1/U1-decision.json
   ```
 6. **Monitor, Audit & Report.** Compute time budgets strictly via `$PY -m phase_kit.limits` (never calculate by hand). Render report templates (`prompts/report_checkpoint.txt`, `prompts/report_milestone.txt`, `prompts/report_phase_end.txt`) via `$PY -m phase_kit.render`. Never rely solely on worker claims — the lead/master session must directly inspect real artifacts, commits, and empirical evidence (`L28`), plus contract schema compatibility (`ACME-1`).
 

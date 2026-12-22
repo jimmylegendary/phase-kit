@@ -1,0 +1,62 @@
+<!-- skill-parent: id=phase-kit-parent version=1.0.0 -->
+<!-- required-slots: skill_name, skill_description, skill_heading, intro_summary, when_to_use_dispatch, env_setup, session_topology_block, plan_example_ref, plan_cli, spec_example_ref, prereview_dispatch_block, worker_dispatch_heading, worker_dispatch_block, limits_cli, report_templates_links, render_cli, master_extra_checks, update_target_refs, trigger_2_examples, trigger_4_examples, trigger_5_examples, dedupe_target_files, check_script_cmd, git_sync_rule, test_var_prefix -->
+<!-- optional-block-slots: worker_routing_block, domain_guardrails_block, skill_views_block, runtime_extensions_block -->
+---
+name: {{slot:skill_name}}
+description: "{{slot:skill_description}}"
+---
+
+# {{slot:skill_heading}}
+
+{{slot:intro_summary}}
+
+- **When to use** — Planning, pre-reviewing, executing, monitoring, and reporting multi-phase product, documentation, or audit work across tasks and rounds. {{slot:when_to_use_dispatch}}
+- **When NOT to use:** Single-step or trivial edits (handle directly) and ordinary coding tasks that do not require phase orchestration.
+- **Tooling environment:** {{slot:env_setup}}
+
+{{slot:session_topology_block}}
+
+{{block_slot:worker_routing_block}}
+
+{{block_slot:domain_guardrails_block}}
+
+{{block_slot:skill_views_block}}
+
+## Procedure (Every Phase & Round)
+
+1. **Plan.** Define the phase tasks in a plan YAML ({{slot:plan_example_ref}}), validate and render the schedule/limit table via `{{slot:plan_cli}} check <plan.yaml>` -> `table`, obtain user approval, and freeze `approved_total_h` with `plan approve <plan.yaml>`. Always inspect the live system clock (`date`) output first before stamping `started` or `finished` timestamps (`L29`).
+2. **Decision Table.** Consolidate blockers and policy questions uncovered during research or review into the plan's "Master Decisions" table, and cross-check line-by-line that all remaining scope from the previous decision request is accounted for in tasks (`L30`).
+3. **Round Specification.** Author the round spec in YAML ({{slot:spec_example_ref}}). Acceptance items (`accept`) must always be a non-empty list of strings.
+4. **Goldfish Pre-Review (Mandatory).** Before executing any round, have a zero-context reviewer audit the compiled instructions to catch `[A]` blockers, `[B]` missing facts / ambiguities, `[C]` risks / waste, and `[D]` minor checks, archiving the raw output as `goldfish-review.txt`.
+{{slot:prereview_dispatch_block}}
+5. **{{slot:worker_dispatch_heading}}**
+{{slot:worker_dispatch_block}}
+6. **Monitor, Audit & Report.** Compute time budgets strictly via `{{slot:limits_cli}}` (never calculate by hand). Render report templates ({{slot:report_templates_links}}) via `{{slot:render_cli}}`. Never rely solely on worker claims — the lead/master session must directly inspect real artifacts, commits, and empirical evidence (`L28`){{slot:master_extra_checks}}.
+
+## Time Limits
+
+| Budget Tier | Definition | Action When Exceeded |
+|---|---|---|
+| **Phase Bundle Deadline** | `T0 (approval time) + approved_total_h + 24h` (never increases on re-planning) | Halt all work immediately and report root cause plus scope-reduction options |
+| **Task Tier 1 Warning** | `planned_hours * 1.5` (minimum `+30m`), measured from task start | Re-plan, record in the plan file, and post a brief status note |
+| **Task Tier 2 Stop** | `planned_hours * 2.0` (minimum `+1h`) | Stop that task, report options, and resume only after approval |
+
+- Exclude only user approval wait (`approval_wait_h`); quota waits, host load, and server startup time count toward wall-clock elapsed hours.
+
+{{block_slot:runtime_extensions_block}}
+
+## Conditional 5-Trigger Skill & Lesson Evolution Rule
+
+Do not add rules reflexively after every round. Update {{slot:update_target_refs}} **only** when one or more of the **5 Triggers** actually occurred during the round:
+
+1. **Trigger 1 — User Correction or Rejection:** The user corrected direction, scope, reporting format, or judgment criteria, or rejected an output.
+2. **Trigger 2 — Post-Hoc Measurement or Verification Blind Spot:** Verification, gates, or adversarial audit uncovered an illusion or blind spot{{slot:trigger_2_examples}} missed by existing rules.
+3. **Trigger 3 — Budget Overrun or Unit Rework:** A unit exceeded time/memory/disk budgets or required rework due to file-ownership collisions or false assumptions.
+4. **Trigger 4 — Recurring Improvised Procedure:** {{slot:trigger_4_examples}}A procedure missing from the skill had to be improvised and will recur in future rounds.
+5. **Trigger 5 — Operational Fact Change:** {{slot:trigger_5_examples}}or other canonical operational facts changed.
+
+- **Revision Discipline** — Merge duplicate rules across {{slot:dedupe_target_files}} when adding a new lesson. Keep each lesson string single-line (no newlines or tabs), verify `{{slot:check_script_cmd}}` passes completely, and commit only modified files by explicit path. {{slot:git_sync_rule}}
+
+## Validation Gate
+
+`{{slot:test_var_prefix}}/scripts/check.sh` — Runs the full pytest suite and exits `0` strictly when `failed`, `errors`, `skipped`, `xfailed`, and `xpassed` are all `0`.
