@@ -63,12 +63,32 @@ def _git_commit_files(repo_dir: Path, files: dict[str, str], msg: str) -> str:
 
 
 def _run_repo_pytest(repo_dir: Path) -> tuple[bool, str]:
-    """Run real pytest against `repo_dir/tests` without writing bytecode or `.pytest_cache` into the git worktree."""
+    """Run real unit tests in `repo_dir/tests` in a subprocess without writing bytecode or cache files into the git worktree.
+
+    Uses pytest when installed, and falls back to a stdlib `test_*` runner on bare non-dev `pip install .` environments.
+    """
+    import importlib.util
+
     env = dict(os.environ)
     env["PYTHONPATH"] = str(repo_dir)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if importlib.util.find_spec("pytest") is not None:
+        cmd = [sys.executable, "-B", "-m", "pytest", "-p", "no:cacheprovider", "-q", str(repo_dir / "tests")]
+    else:
+        stdlib_runner = (
+            "import importlib.util, pathlib, sys; "
+            "tdir = pathlib.Path(sys.argv[1]); count = 0\n"
+            "for fp in sorted(tdir.glob('test_*.py')):\n"
+            "    spec = importlib.util.spec_from_file_location(fp.stem, fp)\n"
+            "    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)\n"
+            "    for name, fn in sorted(vars(mod).items()):\n"
+            "        if name.startswith('test_') and callable(fn): fn(); count += 1\n"
+            "assert count > 0, '0 tests discovered'\n"
+            "print(f'{count} passed')"
+        )
+        cmd = [sys.executable, "-B", "-c", stdlib_runner, str(repo_dir / "tests")]
     cp = subprocess.run(
-        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", str(repo_dir / "tests")],
+        cmd,
         cwd=repo_dir,
         env=env,
         capture_output=True,
